@@ -96,6 +96,7 @@ export function didCharacterContextRelevantFieldsChange(
         | 'refinedMemories'
         | 'activeMemoryMonths'
         | 'moodState'
+        | 'roleSleepSchedule'
     > | null | undefined,
     next: Pick<
         CharacterProfile,
@@ -111,6 +112,7 @@ export function didCharacterContextRelevantFieldsChange(
         | 'refinedMemories'
         | 'activeMemoryMonths'
         | 'moodState'
+        | 'roleSleepSchedule'
     > | null | undefined,
 ): boolean {
     if (!previous || !next) return true;
@@ -131,6 +133,8 @@ export function didCharacterContextRelevantFieldsChange(
     const previousCoreMemoryDigest = buildCoreMemoryDigest(previous);
     const nextCoreMemoryDigest = buildCoreMemoryDigest(next);
     if (previousCoreMemoryDigest !== nextCoreMemoryDigest) return true;
+
+    if (stableSerialize(previous.roleSleepSchedule || null) !== stableSerialize(next.roleSleepSchedule || null)) return true;
 
     return stableSerialize(previous.moodState || null) !== stableSerialize(next.moodState || null);
 }
