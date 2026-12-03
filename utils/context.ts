@@ -69,10 +69,10 @@ export const ContextBuilder = {
         if (char.roleSleepSchedule?.enabled) {
             const { startTime, endTime } = char.roleSleepSchedule;
             const sleepingNow = isRoleSleepWindowActive(char.roleSleepSchedule);
-            context += `### 你的夜间休息安排\\n`;
-            context += `- 这是你自己的固定作息：通常 ${startTime} 入睡，${endTime} 起床（按设备本地时间，支持跨午夜）。\\n`;
-            context += `- 当前是否处于设定休息时段：${sleepingNow ? '是' : '否'}。\\n`;
-            context += `- 休息时段内，你通常在休息，不主动发起联系或安排后台自主活动；主人主动联系时仍可自然醒来回应。\\n\\n`;
+            context += `### 你的夜间休息安排\n`;
+            context += `- 这是你自己的固定作息：通常 ${startTime} 入睡，${endTime} 起床（按设备本地时间，支持跨午夜）。\n`;
+            context += `- 当前是否处于设定休息时段：${sleepingNow ? '是' : '否'}。\n`;
+            context += `- 休息时段内，你通常在休息，不主动发起联系或安排后台自主活动；主人主动联系时仍可自然醒来回应。\n\n`;
         }
 
         // 3. 用户画像 (User Profile)
