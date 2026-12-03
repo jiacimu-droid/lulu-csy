@@ -507,7 +507,13 @@ export async function buildContextSnapshot(
     }
 
     const moodState = (char.moodState as unknown as Record<string, unknown> | undefined) || null;
-    const charSystemPrompt = char.systemPrompt || '';
+    const roleSleepSchedule = char.roleSleepSchedule ? { ...char.roleSleepSchedule } : undefined;
+    const roleSleepWindowActive = isRoleSleepWindowActive(roleSleepSchedule, now);
+    const localTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+    const roleSleepInstruction = roleSleepSchedule?.enabled
+        ? `\\n\\n### 你的夜间休息安排\\n这是你自己的固定作息：通常 ${roleSleepSchedule.startTime} 入睡，${roleSleepSchedule.endTime} 起床（时区：${localTimeZone || '设备本地时间'}）。当前是否处于休息时段：${roleSleepWindowActive ? '是' : '否'}。休息时段内不要主动联系或安排自主活动；用户主动发来消息时仍可醒来回应。`
+        : '';
+    const charSystemPrompt = `${char.systemPrompt || ''}${roleSleepInstruction}`;
     const charPersonality = char.description || '';
     const topMemory = await loadTopMemorySummary(charId);
     const worldview = char.worldview || undefined;
@@ -557,9 +563,9 @@ export async function buildContextSnapshot(
         topMemory,
         lifeContextAnchor,
         calendarContext,
-        roleSleepSchedule: char.roleSleepSchedule ? { ...char.roleSleepSchedule } : undefined,
-        roleSleepWindowActive: isRoleSleepWindowActive(char.roleSleepSchedule, now),
-        localTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || undefined,
+        roleSleepSchedule,
+        roleSleepWindowActive,
+        localTimeZone,
         updatedAt: now,
     };
 }
