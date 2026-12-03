@@ -7,6 +7,7 @@ import {
     type SecondaryApiConfig,
 } from '../utils/autonomousAgent';
 import { didCharacterContextRelevantFieldsChange } from '../utils/agentContextSnapshot';
+import { getNextRoleSleepBoundaryDelayMs, isRoleSleepWindowActive } from '../utils/roleSleepSchedule';
 import { showLocalNotification } from '../utils/localNotification';
 import { APP_NOTIFICATION_NAME, formatNotificationBody } from '../utils/notificationPreview';
 import { disablePushSubscription,getPushDebugInfo,initPushSubscription } from '../utils/pushSubscription';
@@ -57,6 +58,7 @@ export const AgentProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const activeCharacter = characters.find(character => character.id === activeCharacterId) || null;
     const activeCharacterRef = useRef(activeCharacter);
     const previousActiveCharacterRef = useRef(activeCharacter);
+    const activeCharacterIsSleeping = isRoleSleepWindowActive(activeCharacter?.roleSleepSchedule);
 
     activeCharacterRef.current = activeCharacter;
 
@@ -73,6 +75,7 @@ export const AgentProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     useEffect(() => {
         if (!isAgentReady || !agentEnabled || !activeCharacterId) return;
+        if (activeCharacterIsSleeping) return;
 
         const char = activeCharacterRef.current;
         if (!char) return;
@@ -114,7 +117,38 @@ export const AgentProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 console.warn('[Agent] Failed to stop backend agent safely during cleanup:', error);
             }
         };
-    }, [isAgentReady, agentEnabled, activeCharacterId, agentReloadCounter]);
+    }, [isAgentReady, agentEnabled, activeCharacterId, agentReloadCounter, activeCharacterIsSleeping]);
+
+    // Pause the backend agent at the role's bedtime and restart it at wake time.
+    // Re-check after Android suspends WebView timers and the page becomes visible again.
+    useEffect(() => {
+        const schedule = activeCharacter?.roleSleepSchedule;
+        if (!schedule?.enabled) return;
+
+        let sleepingAtLastCheck = isRoleSleepWindowActive(schedule);
+        const refreshSleepBoundary = () => {
+            const sleepingNow = isRoleSleepWindowActive(activeCharacterRef.current?.roleSleepSchedule);
+            if (sleepingNow === sleepingAtLastCheck) return;
+            sleepingAtLastCheck = sleepingNow;
+            setAgentReloadCounter(count => count + 1);
+        };
+
+        const delay = getNextRoleSleepBoundaryDelayMs(schedule);
+        const timer = delay === null
+            ? null
+            : window.setTimeout(refreshSleepBoundary, Math.max(250, delay + 250));
+        const handleVisibility = () => {
+            if (document.visibilityState === 'visible') refreshSleepBoundary();
+        };
+        document.addEventListener('visibilitychange', handleVisibility);
+        window.addEventListener('pageshow', refreshSleepBoundary);
+
+        return () => {
+            if (timer !== null) window.clearTimeout(timer);
+            document.removeEventListener('visibilitychange', handleVisibility);
+            window.removeEventListener('pageshow', refreshSleepBoundary);
+        };
+    }, [activeCharacterId, activeCharacter?.roleSleepSchedule?.enabled, activeCharacter?.roleSleepSchedule?.startTime, activeCharacter?.roleSleepSchedule?.endTime, agentReloadCounter]);
 
     useEffect(() => {
         const previousCharacter = previousActiveCharacterRef.current;
