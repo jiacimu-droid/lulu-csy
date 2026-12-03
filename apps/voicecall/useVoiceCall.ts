@@ -35,6 +35,8 @@ export const useVoiceCall = (direction: CallDirection = 'outgoing') => {
             const delay = rings * 5000 + Math.random() * 1000; // 每声 ~5s + 随机偏移
             const timeout = setTimeout(() => {
                 console.log(`[VoiceCall] Char answered after ${rings} rings (outgoing)`);
+                connectedAtRef.current = Date.now();
+                setCallDuration(0);
                 setCallState('active');
             }, delay);
             return () => clearTimeout(timeout);
@@ -106,6 +108,8 @@ export const useVoiceCall = (direction: CallDirection = 'outgoing') => {
         if (connectTimerRef.current) clearTimeout(connectTimerRef.current);
         connectTimerRef.current = setTimeout(() => {
             console.log('[VoiceCall] Call connected');
+            connectedAtRef.current = Date.now();
+            setCallDuration(0);
             setCallState('active');
             connectTimerRef.current = null;
         }, 4500); // 4.5s：足够引擎预热 (mic+VAD+LLM+TTS)，同时展示"翻通讯录"动画
