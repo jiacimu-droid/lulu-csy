@@ -175,6 +175,8 @@ export interface MoodState {
 }
 
 export interface CharacterProfile {
+    /** 本角色的夜间休息时段；缺省代表沿用旧行为，不自动开启。 */
+    roleSleepSchedule?: { enabled: boolean; startTime: string; endTime: string };
     id: string;
     /**
      * @deprecated charInstanceId is being removed. Content ownership now uses `id` directly.
