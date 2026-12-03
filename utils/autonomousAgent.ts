@@ -16,6 +16,7 @@ import { pullMemories } from './backendClient';
 import { buildCoreMemoryDigest,buildMountedWorldbooksDigest } from './agentContextSnapshot';
 import { getPrimaryApiConfig as getRuntimePrimaryApiConfig,getRealtimeConfig } from './runtimeConfig';
 import { buildCurrentLifeAnchorForCharacter } from './lifeAnchor';
+import { isRoleSleepWindowActive } from './roleSleepSchedule';
 import { shouldHideLifeStreamLikeMessage } from './lifeStreamVisibility';
 import { formatMessageForContext,shouldIncludeMessageInContext } from './messageContext';
 import { loadCalendarContextForCharacter, type CalendarContext } from './calendarContext';
@@ -83,6 +84,9 @@ type ContextSnapshot = {
     topMemory?: string;
     lifeContextAnchor?: ReturnType<typeof buildCurrentLifeAnchorForCharacter>;
     calendarContext?: CalendarContext;
+    roleSleepSchedule?: { enabled: boolean; startTime: string; endTime: string };
+    roleSleepWindowActive?: boolean;
+    localTimeZone?: string;
     updatedAt: number;
 };
 
@@ -553,6 +557,9 @@ export async function buildContextSnapshot(
         topMemory,
         lifeContextAnchor,
         calendarContext,
+        roleSleepSchedule: char.roleSleepSchedule ? { ...char.roleSleepSchedule } : undefined,
+        roleSleepWindowActive: isRoleSleepWindowActive(char.roleSleepSchedule, now),
+        localTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || undefined,
         updatedAt: now,
     };
 }
@@ -718,6 +725,7 @@ export class BackendAgentManager {
 
     private async triggerForegroundTick(): Promise<void> {
         if (!this.charId || this.foregroundTickInFlight) return;
+        if (isRoleSleepWindowActive(this.charRef?.roleSleepSchedule)) return;
 
         this.foregroundTickInFlight = true;
         try {
