@@ -16,6 +16,7 @@ import type { CharacterCitySectionHandle } from '../components/character/Charact
 import CharacterLocationSummaryCard from '../components/character/CharacterLocationSummaryCard';
 import CharacterWeixinBindingCard from '../components/character/CharacterWeixinBindingCard';
 import CharacterLifeProfileCard from '../components/character/CharacterLifeProfileCard';
+import CharacterSleepScheduleCard from '../components/character/CharacterSleepScheduleCard';
 import { safeResponseJson } from '../utils/safeApi';
 import { useCharacterScreenDeps } from '../hooks/useCharacterScreenDeps';
 import type { CharacterUpdateOptions } from '../context/CharacterContext';
@@ -1359,6 +1360,11 @@ ${isInitialGeneration ? `
                                     character={formData}
                                     userName={userProfile.name}
                                     addToast={addToast}
+                                />
+
+                                <CharacterSleepScheduleCard
+                                    schedule={formData.roleSleepSchedule}
+                                    onChange={(schedule) => handleChange('roleSleepSchedule', schedule)}
                                 />
 
                                 <CharacterWeixinBindingCard
