@@ -1,4 +1,5 @@
 import { useState,useEffect,useCallback,useRef } from 'react';
+import { getElapsedCallSeconds } from './utils';
 
 export type CallState = 'mode-select' | 'dialing' | 'ringing' | 'connecting' | 'active' | 'ended';
 export type CallDirection = 'outgoing' | 'incoming';
@@ -15,6 +16,7 @@ export const useVoiceCall = (direction: CallDirection = 'outgoing') => {
 
     // 🔴 Fix #1: 用 ref 持有所有内部 timer，unmount 时统一清理
     const connectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const connectedAtRef = useRef<number | null>(null);
 
     // 清理函数：组件卸载时清除所有 timer
     useEffect(() => {
@@ -50,16 +52,37 @@ export const useVoiceCall = (direction: CallDirection = 'outgoing') => {
         }
     }, [direction, callState]);
 
-    // active 通话计时器
+    // 用接通时间戳计算真实经过时间。定时器只负责刷新显示，
+    // 即使 Android 锁屏/切后台时节流，恢复后也会按真实时间校准。
     useEffect(() => {
-        let interval: ReturnType<typeof setInterval>;
-        if (callState === 'active') {
-            interval = setInterval(() => {
-                setCallDuration(prev => prev + 1);
-            }, 1000);
+        if (callState !== 'active') return;
+
+        const connectedAt = connectedAtRef.current ?? Date.now();
+        connectedAtRef.current = connectedAt;
+        const refreshDuration = () => {
+            setCallDuration(getElapsedCallSeconds(connectedAt));
+        };
+        refreshDuration();
+
+        const interval = setInterval(refreshDuration, 1000);
+        const handleResume = () => refreshDuration();
+        if (typeof document !== 'undefined') {
+            document.addEventListener('visibilitychange', handleResume);
         }
+        if (typeof window !== 'undefined') {
+            window.addEventListener('focus', handleResume);
+            window.addEventListener('pageshow', handleResume);
+        }
+
         return () => {
-            if (interval) clearInterval(interval);
+            clearInterval(interval);
+            if (typeof document !== 'undefined') {
+                document.removeEventListener('visibilitychange', handleResume);
+            }
+            if (typeof window !== 'undefined') {
+                window.removeEventListener('focus', handleResume);
+                window.removeEventListener('pageshow', handleResume);
+            }
         };
     }, [callState]);
 
@@ -76,6 +99,8 @@ export const useVoiceCall = (direction: CallDirection = 'outgoing') => {
     // 🔴 Fix #1: setTimeout 通过 ref 管理，unmount 时自动清理
     const startCall = useCallback(() => {
         console.log('[VoiceCall] startCall (incoming accepted)');
+        connectedAtRef.current = null;
+        setCallDuration(0);
         setCallState('connecting');
         // 清理之前可能存在的 timer
         if (connectTimerRef.current) clearTimeout(connectTimerRef.current);
@@ -93,6 +118,9 @@ export const useVoiceCall = (direction: CallDirection = 'outgoing') => {
             clearTimeout(connectTimerRef.current);
             connectTimerRef.current = null;
         }
+        if (connectedAtRef.current !== null) {
+            setCallDuration(getElapsedCallSeconds(connectedAtRef.current));
+        }
         setCallState('ended');
     }, []);
 
@@ -106,6 +134,8 @@ export const useVoiceCall = (direction: CallDirection = 'outgoing') => {
     /** mode-select → dialing（用户选择完模式后调用） */
     const confirmMode = useCallback(() => {
         console.log('[VoiceCall] confirmMode → dialing');
+        connectedAtRef.current = null;
+        setCallDuration(0);
         setCallState('dialing');
     }, []);
 
