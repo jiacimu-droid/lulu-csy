@@ -1,5 +1,6 @@
 package com.lulucsy.annotation
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -150,6 +151,8 @@ internal class DrawingOverlayView(context: Context) : View(context) {
         cancelStroke()
     }
 
+    // Each drawing gesture requires screen coordinates from the pointer.
+    @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (!drawingEnabled) return false
         when (event.actionMasked) {

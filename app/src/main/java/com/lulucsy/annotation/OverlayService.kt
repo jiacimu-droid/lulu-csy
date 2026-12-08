@@ -1,5 +1,6 @@
 package com.lulucsy.annotation
 
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -124,17 +125,21 @@ class OverlayService : Service() {
         val usable = android.graphics.Point()
         windows.defaultDisplay.getRealSize(real)
         windows.defaultDisplay.getSize(usable)
-        val statusId = resources.getIdentifier("status_bar_height", "dimen", "android")
-        val status = if (statusId != 0) resources.getDimensionPixelSize(statusId) else overlayContext.dp(24)
         val rootInsets = if (::ball.isInitialized) ball.rootWindowInsets else null
-        val cutout = if (Build.VERSION.SDK_INT >= 28) rootInsets?.displayCutout else null
-        val top = max(status, max(rootInsets?.stableInsetTop ?: 0, cutout?.safeInsetTop ?: 0))
-        val left = max(rootInsets?.stableInsetLeft ?: 0, cutout?.safeInsetLeft ?: 0)
-        val right = max(rootInsets?.stableInsetRight ?: (real.x - usable.x), cutout?.safeInsetRight ?: 0)
-        val bottom = max(rootInsets?.stableInsetBottom ?: 0, cutout?.safeInsetBottom ?: 0)
+        val cutoutInsets = if (Build.VERSION.SDK_INT >= 28) {
+            rootInsets?.displayCutout?.let {
+                Rect(it.safeInsetLeft, it.safeInsetTop, it.safeInsetRight, it.safeInsetBottom)
+            }
+        } else null
+        val top = max(rootInsets?.stableInsetTop ?: overlayContext.dp(24), cutoutInsets?.top ?: 0)
+        val left = max(rootInsets?.stableInsetLeft ?: 0, cutoutInsets?.left ?: 0)
+        val right = max(rootInsets?.stableInsetRight ?: (real.x - usable.x), cutoutInsets?.right ?: 0)
+        val bottom = max(rootInsets?.stableInsetBottom ?: 0, cutoutInsets?.bottom ?: 0)
         return Rect(left, top, real.x - right, minOf(usable.y, real.y - bottom))
     }
 
+    // Drag coordinates use the physical left edge in every locale.
+    @SuppressLint("RtlHardcoded")
     private fun initializeWindows() {
         board = DrawingOverlayView(overlayContext).apply { onHistoryChanged = ::refreshButtons }
         canvasParams = window(-1, -1, Gravity.TOP or Gravity.LEFT)
