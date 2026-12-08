@@ -23,7 +23,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.CompoundButton
 import android.widget.TextView
-import android.widget.Toast
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -38,8 +38,16 @@ class MainActivity : Activity() {
     private lateinit var permissionChevron: View
     private lateinit var toggle: PaperSwitch
     private var updating = false
+    private var startingOverlay = false
+    private var resumed = false
+    private var startError: String? = null
     private val receiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) = refresh()
+        override fun onReceive(context: Context, intent: Intent) {
+            startingOverlay = false
+            startError = intent.getStringExtra(OverlayService.START_ERROR)
+            refresh()
+            offerNotificationPermission()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -201,6 +209,7 @@ class MainActivity : Activity() {
             buttonDrawable = null
             background = context.ripple(Color.TRANSPARENT, 24, HAIRLINE)
             isFocusable = true
+            isClickable = true
         }
 
         override fun getAccessibilityClassName(): CharSequence = "android.widget.Switch"
@@ -225,15 +234,23 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        val filter = IntentFilter(OverlayService.STATE_CHANGED)
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(receiver, filter, RECEIVER_NOT_EXPORTED)
-        else @Suppress("UnspecifiedRegisterReceiverFlag") registerReceiver(receiver, filter)
+        ContextCompat.registerReceiver(
+            this, receiver, IntentFilter(OverlayService.STATE_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        startingOverlay = false
         refresh()
     }
 
     override fun onResume() {
         super.onResume()
+        resumed = true
         refresh()
+        offerNotificationPermission()
+    }
+
+    override fun onPause() {
+        resumed = false
+        super.onPause()
     }
 
     override fun onStop() {
@@ -245,7 +262,11 @@ class MainActivity : Activity() {
         val allowed = Settings.canDrawOverlays(this)
         val enabled = OverlayService.running
         controlTitle.text = if (allowed) "悬浮画板已就绪" else "悬浮画板"
-        controlSubtitle.text = if (enabled) "轻点悬浮球，开始批注" else "开启悬浮球即可使用"
+        controlSubtitle.text = when {
+            startingOverlay -> "正在开启悬浮球…"
+            enabled -> "轻点悬浮球，开始批注"
+            else -> startError ?: "开启悬浮球即可使用"
+        }
         permissionDot.background = rounded(if (allowed) SAGE else LIGHT_STONE, 8)
         permissionStatus.text = if (allowed) "悬浮窗权限已开启" else "悬浮窗权限未开启"
         permissionEntryLabel.text = if (allowed) "管理" else "开启权限"
@@ -254,11 +275,13 @@ class MainActivity : Activity() {
             else ripple(INK, 19, 0x24FFFFFF)
         permissionChevron.visibility = if (allowed) View.VISIBLE else View.GONE
         updating = true
-        toggle.isChecked = enabled
+        toggle.isChecked = enabled || startingOverlay
+        toggle.isEnabled = !startingOverlay
         updating = false
     }
 
     private fun requestStart() {
+        startError = null
         if (!Settings.canDrawOverlays(this)) {
             AlertDialog.Builder(this)
                 .setMessage("开启悬浮球前，请先允许本应用显示在其他应用上层。")
@@ -267,28 +290,23 @@ class MainActivity : Activity() {
                 .show()
             return
         }
-        if (Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
-            !getPreferences(MODE_PRIVATE).getBoolean("notificationPrompted", false)
-        ) {
-            getPreferences(MODE_PRIVATE).edit().putBoolean("notificationPrompted", true).apply()
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFICATION_REQUEST)
-        } else startOverlay()
-    }
-
-    override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
-        super.onRequestPermissionsResult(code, permissions, results)
-        if (code == NOTIFICATION_REQUEST && Settings.canDrawOverlays(this)) startOverlay()
-    }
-
-    private fun startOverlay() {
         try {
             startForegroundService(Intent(this, OverlayService::class.java))
+            startingOverlay = true
         } catch (_: IllegalStateException) {
-            Toast.makeText(this, "请在应用可见时开启悬浮球", Toast.LENGTH_SHORT).show()
+            startError = "请在应用可见时开启悬浮球"
         } catch (_: SecurityException) {
-            Toast.makeText(this, "系统当前不允许开启悬浮球", Toast.LENGTH_SHORT).show()
+            startError = "系统当前不允许开启悬浮球"
         }
+    }
+
+    private fun offerNotificationPermission() {
+        if (!resumed || !OverlayService.running || Build.VERSION.SDK_INT < 33) return
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
+        val preferences = getPreferences(MODE_PRIVATE)
+        if (preferences.getBoolean("notificationPrompted", false)) return
+        preferences.edit().putBoolean("notificationPrompted", true).apply()
+        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFICATION_REQUEST)
     }
 
     private fun openOverlaySettings() {

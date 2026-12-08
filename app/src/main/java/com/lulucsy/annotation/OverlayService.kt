@@ -18,6 +18,7 @@ import android.hardware.input.InputManager
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
+import android.util.Log
 import android.view.Display
 import android.view.Gravity
 import android.view.MotionEvent
@@ -40,6 +41,7 @@ class OverlayService : Service() {
     private lateinit var toolbarParams: WindowManager.LayoutParams
     private lateinit var ballParams: WindowManager.LayoutParams
     private var expanded = false
+    private var startError: String? = null
     private var drawing = true
     private var leftSide = false
     private var verticalPosition = 0.42f
@@ -70,7 +72,12 @@ class OverlayService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == STOP || !Settings.canDrawOverlays(this)) {
+        if (intent?.action == STOP) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (!Settings.canDrawOverlays(this)) {
+            startError = "请开启悬浮窗权限后重试"
             stopSelf()
             return START_NOT_STICKY
         }
@@ -85,12 +92,20 @@ class OverlayService : Service() {
                 publishRunning(true)
             }
             if (intent?.action == TOGGLE) toggleBoard()
-        } catch (_: SecurityException) {
-            stopSelf()
-        } catch (_: WindowManager.BadTokenException) {
-            stopSelf()
+        } catch (error: SecurityException) {
+            failStart("系统拒绝了悬浮球启动请求", error)
+        } catch (error: WindowManager.BadTokenException) {
+            failStart("系统无法显示悬浮球，请重新进入应用后重试", error)
+        } catch (error: IllegalStateException) {
+            failStart("请在应用可见时开启悬浮球", error)
         }
         return START_NOT_STICKY
+    }
+
+    private fun failStart(message: String, error: RuntimeException) {
+        startError = message
+        Log.w("OverlayService", message, error)
+        stopSelf()
     }
 
     private fun window(width: Int, height: Int, alignment: Int) = WindowManager.LayoutParams(
@@ -399,7 +414,9 @@ class OverlayService : Service() {
 
     private fun publishRunning(value: Boolean) {
         running = value
-        sendBroadcast(Intent(STATE_CHANGED).setPackage(packageName))
+        val event = Intent(STATE_CHANGED).setPackage(packageName)
+        startError?.let { event.putExtra(START_ERROR, it) }
+        sendBroadcast(event)
     }
 
     override fun onDestroy() {
@@ -417,6 +434,7 @@ class OverlayService : Service() {
     }
 
     companion object {
+        internal const val START_ERROR = "start_error"
         internal const val STATE_CHANGED = "com.lulucsy.annotation.STATE_CHANGED"
         private const val TOGGLE = "com.lulucsy.annotation.TOGGLE"
         private const val STOP = "com.lulucsy.annotation.STOP"
