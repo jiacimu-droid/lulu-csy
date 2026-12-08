@@ -1,5 +1,6 @@
 package com.lulucsy.annotation
 
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
@@ -10,7 +11,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
-import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
@@ -25,9 +25,8 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowInsets
 import android.view.WindowManager
-import android.widget.HorizontalScrollView
-import android.widget.LinearLayout
-import android.widget.TextView
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -35,29 +34,26 @@ class OverlayService : Service() {
     private lateinit var overlayContext: Context
     private lateinit var windows: WindowManager
     private lateinit var board: DrawingOverlayView
-    private lateinit var toolbar: LinearLayout
-    private lateinit var controls: HorizontalScrollView
-    private lateinit var panel: HorizontalScrollView
-    private lateinit var ball: TextView
-    private lateinit var modeButton: TextView
-    private lateinit var penButton: TextView
-    private lateinit var colorButton: TextView
-    private lateinit var eraserButton: TextView
-    private lateinit var undoButton: TextView
-    private lateinit var clearButton: TextView
+    private lateinit var toolbar: AnnotationToolbar
+    private lateinit var ball: FloatingBall
     private lateinit var canvasParams: WindowManager.LayoutParams
     private lateinit var toolbarParams: WindowManager.LayoutParams
     private lateinit var ballParams: WindowManager.LayoutParams
     private var expanded = false
     private var drawing = true
-    private var penTool = Tool.PEN
-    private var openPanel: Panel? = null
     private var leftSide = false
     private var verticalPosition = 0.42f
-    private val ballSize get() = overlayContext.dp(48)
+    private var docked = false
+    private val positionedArea = Rect()
+    private var ballMotion: ValueAnimator? = null
+    private val ballSize get() = overlayContext.dp(46)
     private val notifications get() = getSystemService(NotificationManager::class.java)
-
-    private enum class Panel { PEN, COLOR, ERASER }
+    private val idleBall = Runnable {
+        if (!ball.isAttachedToWindow || ball.isPressed) return@Runnable
+        docked = true
+        ball.animate().alpha(0.45f).setDuration(180).start()
+        moveBall(safeArea(), spring = false)
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -85,6 +81,7 @@ class OverlayService : Service() {
                 } else startForeground(NOTIFICATION_ID, notification())
                 initializeWindows()
                 windows.addView(ball, ballParams)
+                scheduleIdle()
                 publishRunning(true)
             }
             if (intent?.action == TOGGLE) toggleBoard()
@@ -141,164 +138,43 @@ class OverlayService : Service() {
     // Drag coordinates use the physical left edge in every locale.
     @SuppressLint("RtlHardcoded")
     private fun initializeWindows() {
-        board = DrawingOverlayView(overlayContext).apply { onHistoryChanged = ::refreshButtons }
-        canvasParams = window(-1, -1, Gravity.TOP or Gravity.LEFT)
-        canvasParams.title = "标注画布"
-        toolbarParams = window(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
-        toolbarParams.title = "标注工具栏"
-        ballParams = window(ballSize, ballSize, Gravity.TOP or Gravity.LEFT)
-        ballParams.title = "标注悬浮球"
-
-        toolbar = LinearLayout(overlayContext).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            background = overlayContext.rounded(0xEF13243C.toInt(), 17)
-            setPadding(overlayContext.dp(4), overlayContext.dp(4), overlayContext.dp(4), overlayContext.dp(4))
+        board = DrawingOverlayView(overlayContext)
+        toolbar = AnnotationToolbar(overlayContext, board, { setDrawing(!drawing) }, ::hideBoard)
+        board.onHistoryChanged = toolbar::refresh
+        board.onStartGesture = toolbar::closePanel
+        canvasParams = window(-1, -1, Gravity.TOP or Gravity.LEFT).apply {
+            title = "标注画布"
         }
-        controls = scrollRow()
-        panel = scrollRow().apply { visibility = View.GONE }
-        toolbar.addView(controls)
-        toolbar.addView(panel)
-
-        val row = LinearLayout(overlayContext).apply { gravity = Gravity.CENTER_VERTICAL }
-        controls.addView(row)
-        modeButton = item("标注", "切换标注或穿透") { setDrawing(!drawing) }
-        penButton = item("画笔", "画笔") {
-            if (board.tool == Tool.ERASER) {
-                board.tool = penTool
-                closePanel()
-                refreshButtons()
-            } else togglePanel(Panel.PEN)
-        }.apply { setOnLongClickListener { board.tool = penTool; togglePanel(Panel.PEN); refreshButtons(); true } }
-        colorButton = item("●", "选择颜色") { togglePanel(Panel.COLOR) }
-        eraserButton = item("橡皮", "橡皮擦") {
-            if (board.tool == Tool.ERASER) togglePanel(Panel.ERASER)
-            else {
-                board.tool = Tool.ERASER
-                closePanel()
-                refreshButtons()
-            }
-        }.apply { setOnLongClickListener { board.tool = Tool.ERASER; togglePanel(Panel.ERASER); refreshButtons(); true } }
-        undoButton = item("撤回", "撤回上一笔或清屏") { board.undo() }
-        clearButton = item("清屏", "清屏") { board.clear() }
-        val close = item("收起", "收起画板").apply {
-            setOnClickListener { hideBoard() }
-            setOnLongClickListener { board.clear(); hideBoard(); true }
+        toolbarParams = window(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+            title = "标注工具栏"
+            flags = flags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
         }
-        listOf(modeButton, penButton, colorButton, eraserButton, undoButton, clearButton, close)
-            .forEach { row.addView(it) }
-
-        ball = item("✓", "打开或收起悬浮画板") { toggleBoard() }.apply {
-            textSize = 23f
-            background = overlayContext.rounded(0xBA177F80.toInt(), 48)
+        ballParams = window(ballSize, ballSize, Gravity.TOP or Gravity.LEFT).apply {
+            title = "标注悬浮球"
+            flags = flags or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
+        }
+        ball = FloatingBall(overlayContext).apply {
+            contentDescription = "打开或收起悬浮画板"
+            overlayClick { toggleBoard() }
             installDrag(this)
         }
         ball.setOnApplyWindowInsetsListener { _, insets ->
-            ball.post { if (ball.isAttachedToWindow) positionWindows() }
+            ball.post {
+                if (ball.isAttachedToWindow && safeArea() != positionedArea) positionWindows()
+            }
             insets
         }
         positionWindows()
-        refreshButtons()
-    }
-
-    private fun scrollRow() = HorizontalScrollView(overlayContext).apply {
-        isHorizontalScrollBarEnabled = false
-        overScrollMode = View.OVER_SCROLL_NEVER
-    }
-
-    private fun item(text: String, description: String, action: () -> Unit = {}) = TextView(overlayContext).apply {
-        this.text = text
-        contentDescription = description
-        textSize = 13f
-        setTextColor(Color.WHITE)
-        gravity = Gravity.CENTER
-        minHeight = overlayContext.dp(42)
-        minWidth = overlayContext.dp(38)
-        setPadding(overlayContext.dp(5), 0, overlayContext.dp(5), 0)
-        isFocusable = true
-        setOnClickListener { action() }
-    }
-
-    private fun refreshButtons() {
-        modeButton.text = if (drawing) "标注" else "穿透"
-        modeButton.contentDescription = if (drawing) "标注模式，切换到穿透" else "穿透模式，切换到标注"
-        modeButton.background = overlayContext.rounded(if (drawing) 0xFF157C72.toInt() else 0xFF375A9E.toInt(), 12)
-        modeButton.isSelected = true
-        penButton.text = if (penTool == Tool.HIGHLIGHTER) "荧光" else "画笔"
-        select(penButton, board.tool != Tool.ERASER)
-        select(eraserButton, board.tool == Tool.ERASER)
-        colorButton.setTextColor(board.inkColor)
-        colorButton.background = overlayContext.rounded(0xFFEFF4FD.toInt(), 12)
-        colorButton.contentDescription = "选择颜色，当前${PALETTE.first { it.second == board.inkColor }.first}"
-        undoButton.isEnabled = board.canUndo
-        undoButton.alpha = if (board.canUndo) 1f else 0.38f
-        clearButton.isEnabled = board.canClear
-        clearButton.alpha = if (board.canClear) 1f else 0.38f
-    }
-
-    private fun select(button: View, selected: Boolean) {
-        button.isSelected = selected
-        button.background = if (selected) overlayContext.rounded(0xFF3D5370.toInt(), 12) else null
-    }
-
-    private fun closePanel() {
-        openPanel = null
-        panel.visibility = View.GONE
-        panel.removeAllViews()
-    }
-
-    private fun togglePanel(target: Panel) {
-        val previous = openPanel
-        closePanel()
-        if (previous == target) return
-        openPanel = target
-        val row = LinearLayout(overlayContext).apply { gravity = Gravity.CENTER }
-        fun choice(label: String, selected: Boolean, action: () -> Unit) {
-            row.addView(item(label, label) { action(); closePanel(); refreshButtons() }.apply {
-                select(this, selected)
-            })
-        }
-        when (target) {
-            Panel.PEN -> {
-                choice("实心", penTool == Tool.PEN) { penTool = Tool.PEN; board.tool = penTool }
-                choice("荧光", penTool == Tool.HIGHLIGHTER) { penTool = Tool.HIGHLIGHTER; board.tool = penTool }
-                listOf("细" to 2f, "中" to 4f, "粗" to 8f).forEach { (name, width) ->
-                    choice(name, board.penWidth == width) { board.penWidth = width }
-                }
-            }
-            Panel.ERASER -> listOf("细" to 10f, "中" to 22f, "粗" to 40f).forEach { (name, width) ->
-                choice(name, board.eraserWidth == width) { board.eraserWidth = width }
-            }
-            Panel.COLOR -> PALETTE.forEach { (name, color) ->
-                row.addView(item("●", name) {
-                    board.inkColor = color
-                    board.tool = penTool
-                    closePanel()
-                    refreshButtons()
-                }.apply {
-                    textSize = 19f
-                    setTextColor(color)
-                    isSelected = board.inkColor == color
-                    background = overlayContext.rounded(if (isSelected) Color.WHITE else 0xFFD9E2EE.toInt(), 9).apply {
-                        if (isSelected) setStroke(overlayContext.dp(2), 0xFF40CBB9.toInt())
-                    }
-                    layoutParams = LinearLayout.LayoutParams(overlayContext.dp(32), overlayContext.dp(40)).apply {
-                        marginStart = overlayContext.dp(2)
-                        marginEnd = overlayContext.dp(2)
-                    }
-                })
-            }
-        }
-        panel.addView(row)
-        panel.visibility = View.VISIBLE
     }
 
     private fun setDrawing(value: Boolean) {
         drawing = value
-        closePanel()
+        toolbar.closePanel()
         updateCanvasMode()
         if (board.isAttachedToWindow) windows.updateViewLayout(board, canvasParams)
-        refreshButtons()
+        toolbar.refresh()
     }
 
     private fun updateCanvasMode() {
@@ -317,11 +193,13 @@ class OverlayService : Service() {
             return
         }
         try {
+            wakeBall()
             remove(ball)
             updateCanvasMode()
             windows.addView(board, canvasParams)
             windows.addView(toolbar, toolbarParams)
             windows.addView(ball, ballParams)
+            scheduleIdle()
             expanded = true
             updateNotification()
         } catch (_: SecurityException) {
@@ -332,7 +210,7 @@ class OverlayService : Service() {
     }
 
     private fun hideBoard() {
-        closePanel()
+        toolbar.closePanel()
         board.cancelStroke()
         remove(toolbar)
         remove(board)
@@ -342,24 +220,77 @@ class OverlayService : Service() {
 
     private fun positionWindows() {
         val area = safeArea()
-        ballParams.x = if (leftSide) area.left else max(area.left, area.right - ballSize)
-        val range = max(0, area.height() - ballSize)
-        ballParams.y = area.top + (range * verticalPosition).roundToInt()
-        val maxToolbarWidth = max(overlayContext.dp(48), area.width() - overlayContext.dp(16))
-        val contentWidth = minOf(maxToolbarWidth, overlayContext.dp(316)) - overlayContext.dp(8)
-        controls.layoutParams = LinearLayout.LayoutParams(contentWidth, -2)
-        panel.layoutParams = LinearLayout.LayoutParams(contentWidth, -2)
-        val toolbarWidth = contentWidth + overlayContext.dp(8)
+        positionedArea.set(area)
+        ballMotion?.cancel()
+        ballParams.x = targetBallX(area)
+        ballParams.y = targetBallY(area)
+        positionToolbar(area)
+        if (ball.isAttachedToWindow) windows.updateViewLayout(ball, ballParams)
+    }
+
+    private fun positionToolbar(area: Rect) {
+        val width = (area.width() - overlayContext.dp(16)).coerceAtLeast(1)
+        val capsuleWidth = toolbar.capsuleSize(width)
         val gap = overlayContext.dp(8)
         val top = area.top + gap
-        val toolbarLeft = area.centerX() - toolbarWidth / 2
-        val ballOverlaps = ballParams.x < toolbarLeft + toolbarWidth &&
-            ballParams.x + ballSize > toolbarLeft &&
-            ballParams.y < top + overlayContext.dp(50) && ballParams.y + ballSize > top
-        toolbarParams.y = if (ballOverlaps) ballParams.y + ballSize + gap else top
+        val left = area.centerX() - capsuleWidth / 2
+        val ballX = edgeBallX(area)
+        val ballY = targetBallY(area)
+        val overlaps = ballX < left + capsuleWidth && ballX + ballSize > left &&
+            ballY < top + overlayContext.dp(46) && ballY + ballSize > top
+        val capsuleTop = if (overlaps) ballY + ballSize + gap else top
+        toolbarParams.y = capsuleTop - gap
         toolbarParams.x = area.centerX() - screenWidth() / 2
+        toolbar.fit(width, area.bottom - capsuleTop - gap)
         if (toolbar.isAttachedToWindow) windows.updateViewLayout(toolbar, toolbarParams)
-        if (ball.isAttachedToWindow) windows.updateViewLayout(ball, ballParams)
+    }
+
+    private fun edgeBallX(area: Rect) = if (leftSide) area.left else max(area.left, area.right - ballSize)
+
+    private fun targetBallX(area: Rect): Int {
+        val edge = edgeBallX(area)
+        val inset = if (docked) (ballSize * 0.3f).roundToInt() else 0
+        return edge + if (leftSide) -inset else inset
+    }
+
+    private fun targetBallY(area: Rect) =
+        area.top + (max(0, area.height() - ballSize) * verticalPosition).roundToInt()
+
+    private fun scheduleIdle() {
+        ball.removeCallbacks(idleBall)
+        ball.postDelayed(idleBall, 3000)
+    }
+
+    private fun wakeBall() {
+        ball.removeCallbacks(idleBall)
+        ballMotion?.cancel()
+        if (docked) {
+            docked = false
+            ball.animate().cancel()
+            ball.alpha = 1f
+            ballParams.x = edgeBallX(safeArea())
+            if (ball.isAttachedToWindow) windows.updateViewLayout(ball, ballParams)
+        }
+    }
+
+    private fun moveBall(area: Rect, spring: Boolean) {
+        ballMotion?.cancel()
+        val fromX = ballParams.x
+        val fromY = ballParams.y
+        val toX = targetBallX(area)
+        val toY = targetBallY(area)
+        if (fromX == toX && fromY == toY) return
+        ballMotion = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = if (spring) 270 else 180
+            interpolator = if (spring) OvershootInterpolator(1.12f) else DecelerateInterpolator()
+            addUpdateListener { animation ->
+                val progress = animation.animatedValue as Float
+                ballParams.x = (fromX + (toX - fromX) * progress).roundToInt()
+                ballParams.y = (fromY + (toY - fromY) * progress).roundToInt()
+                if (ball.isAttachedToWindow) windows.updateViewLayout(ball, ballParams)
+            }
+            start()
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -382,6 +313,7 @@ class OverlayService : Service() {
         view.setOnTouchListener { target, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    wakeBall()
                     pointer = event.getPointerId(0)
                     bounds = safeArea()
                     startX = event.rawX
@@ -423,8 +355,13 @@ class OverlayService : Service() {
                             leftSide = ballParams.x + ballSize / 2 < area.centerX()
                             verticalPosition = ((ballParams.y - area.top).toFloat() /
                                 max(1, area.height() - ballSize)).coerceIn(0f, 1f)
-                            positionWindows()
-                        } else if (!cancelled && event.actionMasked == MotionEvent.ACTION_UP) target.performClick()
+                            positionToolbar(area)
+                            moveBall(area, spring = true)
+                        } else {
+                            if (!cancelled && event.actionMasked == MotionEvent.ACTION_UP) target.performClick()
+                            moveBall(safeArea(), spring = true)
+                        }
+                        scheduleIdle()
                     }
                 }
             }
@@ -467,6 +404,9 @@ class OverlayService : Service() {
 
     override fun onDestroy() {
         if (::ball.isInitialized) {
+            ball.removeCallbacks(idleBall)
+            ballMotion?.cancel()
+            ball.animate().cancel()
             remove(ball)
             remove(toolbar)
             remove(board)
@@ -487,11 +427,5 @@ class OverlayService : Service() {
         internal var running = false
             private set
 
-        private val PALETTE = listOf(
-            "红色" to Color.rgb(232, 49, 69), "蓝色" to Color.rgb(27, 83, 219),
-            "黑色" to Color.BLACK, "绿色" to Color.rgb(24, 140, 69),
-            "橙色" to Color.rgb(227, 106, 15), "黄色" to Color.rgb(255, 211, 35),
-            "紫色" to Color.rgb(137, 61, 205)
-        )
     }
 }
