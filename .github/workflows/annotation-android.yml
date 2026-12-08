@@ -1,0 +1,41 @@
+name: Build annotation Android APK
+
+on:
+  push:
+    branches:
+      - global-annotation-board
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/global-annotation-board'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android SDK packages
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.1"
+
+      - name: Build and lint
+        run: ./gradlew :app:assembleDebug :app:lintDebug
+
+      - name: Verify and upload the debug APK
+        run: |
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify "$apk"
+          cp "$apk" global-annotation-board-debug.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: global-annotation-board-debug
+          path: global-annotation-board-debug.apk
+          if-no-files-found: error
