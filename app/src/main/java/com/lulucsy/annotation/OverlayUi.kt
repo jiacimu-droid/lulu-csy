@@ -1,13 +1,12 @@
 package com.lulucsy.annotation
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.LinearGradient
 import android.graphics.Outline
 import android.graphics.Paint
-import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
@@ -17,11 +16,18 @@ import android.widget.ImageView
 import android.widget.TextView
 import kotlin.math.roundToInt
 
-internal val ACCENT_BLUE = 0xFF3B82F6.toInt()
-internal val ACCENT_GREEN = 0xFF10B981.toInt()
-internal val SELECTED_BLUE = 0x333B82F6
-internal val CAPSULE_BACKGROUND = 0xE61A1D24.toInt()
-internal val PANEL_BACKGROUND = 0xF01A1D24.toInt()
+internal val PAPER = 0xFFF6F4EF.toInt()
+internal val INK = 0xFF1C1B19.toInt()
+internal val ICON_INK = 0xFF2C2A27.toInt()
+internal val STONE = 0xFF76726A.toInt()
+internal val LIGHT_STONE = 0xFFA6A198.toInt()
+internal val TERRACOTTA = 0xFFC85A32.toInt()
+internal val SAGE = 0xFF4E6E5D.toInt()
+internal val SAGE_WASH = 0x1C4E6E5D
+internal val HAIRLINE = 0x141C1B19
+internal val CAPSULE_BACKGROUND = 0xE0FFFEFB.toInt()
+internal val PANEL_BACKGROUND = 0xF0FFFEFB.toInt()
+internal val WARM_WHITE = 0xFFFAF9F5.toInt()
 
 internal fun Context.dp(value: Int): Int = (value * resources.displayMetrics.density).roundToInt()
 
@@ -64,9 +70,10 @@ internal fun View.overlayClick(action: () -> Unit) {
     }
 }
 
+@SuppressLint("ViewConstructor")
 internal class ColorSwatch(
     context: Context,
-    diameter: Int = 20,
+    diameter: Int = 17,
     private val doubleRing: Boolean = false
 ) : View(context) {
     private val radius = context.dp(diameter) / 2f
@@ -85,49 +92,47 @@ internal class ColorSwatch(
         ink.color = tint
         canvas.drawCircle(x, y, radius, ink)
         ink.style = Paint.Style.STROKE
-        ink.strokeWidth = density * if (doubleRing) 1f else 2f
-        ink.color = when {
-            !doubleRing -> 0xB3FFFFFF.toInt()
-            isSelected -> 0xE6FFFFFF.toInt()
-            else -> 0x38FFFFFF
-        }
-        canvas.drawCircle(x, y, radius + ink.strokeWidth / 2f, ink)
+        ink.strokeWidth = density
+        ink.color = Color.WHITE
+        canvas.drawCircle(x, y, radius + density / 2f, ink)
+        ink.color = if (doubleRing && isSelected) STONE else 0x521C1B19
+        canvas.drawCircle(x, y, radius + density * 1.5f, ink)
         if (doubleRing && isSelected) {
-            ink.color = Color.WHITE
-            canvas.drawCircle(x, y, radius + density * 3f, ink)
+            ink.color = INK
+            canvas.drawCircle(x, y, radius + density * 3.5f, ink)
         }
     }
 }
 
 internal class FloatingBall(context: Context) : View(context) {
     private val density = resources.displayMetrics.density
-    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xE01A1D24.toInt() }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xEBFFFEFB.toInt() }
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = density * 1.5f
+        strokeWidth = density
+        color = 0x1A1C1B19
     }
-    private val glyph = checkNotNull(context.getDrawable(R.drawable.ic_brush)).mutate()
-    private val glyphSize = context.dp(21)
+    private val glyph = checkNotNull(context.getDrawable(R.drawable.ic_brush)).mutate().apply {
+        setTint(ICON_INK)
+    }
+    private val inkDot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = TERRACOTTA }
+    private val glyphSize = context.dp(18)
 
     init {
         background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(0x01000000)
         }
-        elevation = context.dp(8).toFloat()
+        elevation = context.dp(4).toFloat()
         outlineProvider = object : ViewOutlineProvider() {
             override fun getOutline(view: View, outline: Outline) {
                 outline.setOval(0, 0, view.width, view.height)
-                outline.alpha = 0.8f
+                outline.alpha = 0.35f
             }
         }
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        ring.shader = LinearGradient(
-            0f, 0f, w.toFloat(), h.toFloat(),
-            0xFF60A5FA.toInt(), 0xFFA78BFA.toInt(), Shader.TileMode.CLAMP
-        )
         val left = (w - glyphSize) / 2
         val top = (h - glyphSize) / 2
         glyph.setBounds(left, top, left + glyphSize, top + glyphSize)
@@ -140,5 +145,6 @@ internal class FloatingBall(context: Context) : View(context) {
         canvas.drawCircle(x, y, radius, fill)
         canvas.drawCircle(x, y, radius, ring)
         glyph.draw(canvas)
+        canvas.drawCircle(x - context.dp(10), y + context.dp(9), density * 2f, inkDot)
     }
 }

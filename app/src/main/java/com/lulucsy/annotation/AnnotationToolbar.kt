@@ -16,6 +16,7 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import kotlin.math.sin
 
+@SuppressLint("ViewConstructor")
 internal class AnnotationToolbar(
     context: Context,
     private val board: DrawingOverlayView,
@@ -32,14 +33,22 @@ internal class AnnotationToolbar(
         isVerticalScrollBarEnabled = false
         overScrollMode = OVER_SCROLL_NEVER
         visibility = GONE
-        background = context.rounded(PANEL_BACKGROUND, 20, 0x26FFFFFF)
+        background = context.rounded(PANEL_BACKGROUND, 22, 0x171C1B19)
         elevation = context.dp(8).toFloat()
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            outlineAmbientShadowColor = 0x38292119
+            outlineSpotShadowColor = 0x45292119
+        }
     }
     private val controls = HorizontalScrollView(context).apply {
         isHorizontalScrollBarEnabled = false
         overScrollMode = OVER_SCROLL_NEVER
-        background = context.rounded(CAPSULE_BACKGROUND, 26, 0x26FFFFFF)
+        background = context.rounded(CAPSULE_BACKGROUND, 22, 0x171C1B19)
         elevation = context.dp(8).toFloat()
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            outlineAmbientShadowColor = 0x38292119
+            outlineSpotShadowColor = 0x45292119
+        }
         clipToOutline = true
     }
     private val row = LinearLayout(context).apply {
@@ -48,11 +57,11 @@ internal class AnnotationToolbar(
         setPadding(context.dp(8), 0, context.dp(8), 0)
     }
     private val modeIcon = context.icon(R.drawable.ic_draw_mode)
-    private val modeLabel = context.label("标注", 13, Color.WHITE, true)
+    private val modeLabel = context.label("标注", 13, WARM_WHITE, true)
     private val mode = LinearLayout(context).apply {
         gravity = Gravity.CENTER
         setPadding(context.dp(10), 0, context.dp(10), 0)
-        addView(modeIcon, LayoutParams(context.dp(15), context.dp(15)))
+        addView(modeIcon, LayoutParams(context.dp(14), context.dp(14)))
         addView(modeLabel, LayoutParams(-2, -2).apply { marginStart = context.dp(4) })
         overlayClick(onMode)
     }
@@ -105,14 +114,14 @@ internal class AnnotationToolbar(
         listOf(pen, colorDot, erase, undo, clear).forEach { button ->
             row.addView(button, LayoutParams(context.dp(38), context.dp(38)))
         }
-        row.addView(View(context).apply { setBackgroundColor(0x29FFFFFF) },
-            LayoutParams(context.dp(1), context.dp(18)).apply {
+        row.addView(View(context).apply { setBackgroundColor(0x1A1C1B19) },
+            LayoutParams(context.dp(1), context.dp(16)).apply {
                 marginStart = context.dp(6)
                 marginEnd = context.dp(6)
             }
         )
-        row.addView(mode, LayoutParams(-2, context.dp(32)))
-        val close = iconButton(R.drawable.ic_close, "收起，长按清空并收起", 20, 0xFF9CA3AF.toInt()) {
+        row.addView(mode, LayoutParams(-2, context.dp(30)))
+        val close = iconButton(R.drawable.ic_close, "收起，长按清空并收起", 16, LIGHT_STONE) {
             postDelayed({ if (isAttachedToWindow) onCollapse() }, 120)
         }.apply {
             setOnLongClickListener {
@@ -124,7 +133,7 @@ internal class AnnotationToolbar(
         }
         row.addView(close, LayoutParams(context.dp(34), context.dp(38)))
         controls.addView(row, FrameLayout.LayoutParams(-2, -1))
-        addView(controls, LayoutParams(-2, context.dp(46)))
+        addView(controls, LayoutParams(-2, context.dp(44)))
         addView(panelViewport, LayoutParams(context.dp(264), -2).apply { topMargin = context.dp(8) })
         refresh()
     }
@@ -134,7 +143,7 @@ internal class AnnotationToolbar(
             widthLimit = availableWidth
             requestLayout()
         }
-        heightLimit = (availableHeight - context.dp(54)).coerceAtLeast(context.dp(38))
+        heightLimit = (availableHeight - context.dp(52)).coerceAtLeast(context.dp(38))
         sizePanel()
     }
 
@@ -158,7 +167,7 @@ internal class AnnotationToolbar(
     }
 
     fun capsuleSize(availableWidth: Int): Int {
-        row.measure(MeasureSpec.UNSPECIFIED, MeasureSpec.makeMeasureSpec(context.dp(46), MeasureSpec.EXACTLY))
+        row.measure(MeasureSpec.UNSPECIFIED, MeasureSpec.makeMeasureSpec(context.dp(44), MeasureSpec.EXACTLY))
         return minOf(row.measuredWidth, availableWidth)
     }
 
@@ -166,20 +175,26 @@ internal class AnnotationToolbar(
         val drawing = board.drawingEnabled
         modeLabel.text = if (drawing) "标注" else "穿透"
         modeIcon.setImageResource(if (drawing) R.drawable.ic_draw_mode else R.drawable.ic_pass_mode)
+        val modeInk = if (drawing) WARM_WHITE else SAGE
+        modeIcon.setColorFilter(modeInk)
+        modeLabel.setTextColor(modeInk)
         mode.background = context.ripple(
-            if (drawing) ACCENT_BLUE else ACCENT_GREEN, 16, 0x33FFFFFF
+            if (drawing) INK else SAGE_WASH, 15, if (drawing) 0x26FFFFFF else HAIRLINE
         )
         mode.contentDescription = if (drawing) "标注模式，切换到穿透" else "穿透模式，切换到标注"
-        pen.contentDescription = "画笔，${board.brush.title}"
+        val penName = if (board.brush == Brush.PRESSURE && board.penNib == PenNib.CHISEL) {
+            "刀锋钢笔"
+        } else board.brush.title
+        pen.contentDescription = "画笔，$penName"
         select(pen, !board.erasing)
         select(erase, board.erasing)
         colorDot.tint = board.inkColor
-        val name = COLORS.flatten().first { it.second == board.inkColor }.first
+        val name = COLOR_NAMES.getValue(board.inkColor)
         colorDot.contentDescription = "选择颜色，当前$name"
         undo.isEnabled = board.canUndo
-        undo.alpha = if (board.canUndo) 1f else 0.35f
+        undo.alpha = if (board.canUndo) 1f else 0.26f
         clear.isEnabled = board.canClear
-        clear.alpha = if (board.canClear) 1f else 0.35f
+        clear.alpha = if (board.canClear) 1f else 0.26f
     }
 
     fun closePanel(): Boolean {
@@ -202,21 +217,21 @@ internal class AnnotationToolbar(
     private fun iconButton(
         resource: Int,
         description: String,
-        size: Int = 22,
-        tint: Int = Color.WHITE,
+        size: Int = 18,
+        tint: Int = ICON_INK,
         action: () -> Unit
     ) = FrameLayout(context).apply {
         contentDescription = description
         addView(context.icon(resource, tint), FrameLayout.LayoutParams(
             context.dp(size), context.dp(size), Gravity.CENTER
         ))
-        background = context.ripple(Color.TRANSPARENT, 12, 0x28FFFFFF)
+        background = context.ripple(Color.TRANSPARENT, 19, HAIRLINE)
         overlayClick(action)
     }
 
     private fun select(view: View, active: Boolean) {
         view.isSelected = active
-        view.background = context.ripple(if (active) SELECTED_BLUE else Color.TRANSPARENT, 12, 0x28FFFFFF)
+        view.background = context.ripple(if (active) HAIRLINE else Color.TRANSPARENT, 19, HAIRLINE)
     }
 
     private fun togglePanel(target: Panel) {
@@ -244,7 +259,12 @@ internal class AnnotationToolbar(
     }
 
     private fun palette() = panelColumn().apply {
-        for (group in COLORS) {
+        COLORS.forEachIndexed { index, group ->
+            val title = if (index == 0) "文具墨色" else "莫兰迪柔和色"
+            addView(context.label(title, 11, STONE, true), LayoutParams(-1, -2).apply {
+                marginStart = context.dp(8)
+                topMargin = context.dp(if (index == 0) 3 else 5)
+            })
             val colors = LinearLayout(context).apply { gravity = Gravity.CENTER }
             group.forEach { (name, value) ->
                 val color = ColorSwatch(context, 19, doubleRing = true).apply {
@@ -272,16 +292,17 @@ internal class AnnotationToolbar(
         val widths = if (eraser) intArrayOf(10, 22, 34, 48) else intArrayOf(2, 4, 8, 14)
         fun width() = if (eraser) board.eraserWidth else board.penWidth
         val preview = if (eraser) null else BrushPreview(context, board).also {
-            it.background = context.rounded(0xFF232833.toInt(), 10)
-            panel.addView(it, LayoutParams(-1, context.dp(36)))
+            it.background = context.rounded(0xFFF3F0E9.toInt(), 12)
+            panel.addView(it, LayoutParams(-1, context.dp(40)))
         }
 
         val choices = mutableListOf<Pair<Brush, View>>()
+        val nibOptions = if (preview != null) nibOptions(preview) else null
         if (!eraser) {
             Brush.entries.chunked(3).forEach { group ->
                 val line = LinearLayout(context)
                 group.forEach { brush ->
-                    val choice = context.label(brush.shortTitle, 12, Color.WHITE, true).apply {
+                    val choice = context.label(brush.shortTitle, 12, INK, true).apply {
                         contentDescription = brush.title
                         gravity = Gravity.CENTER
                         maxLines = 1
@@ -290,7 +311,9 @@ internal class AnnotationToolbar(
                             board.brush = brush
                             board.erasing = false
                             choices.forEach { (kind, view) -> select(view, kind == board.brush) }
-                            preview?.invalidate()
+                            nibOptions?.visibility = if (brush == Brush.PRESSURE) VISIBLE else GONE
+                            sizePanel()
+                            preview?.updateStroke()
                             refresh()
                         }
                     }
@@ -302,8 +325,11 @@ internal class AnnotationToolbar(
                 }
                 panel.addView(line, LayoutParams(-1, -2).apply { topMargin = context.dp(3) })
             }
+            if (nibOptions != null) panel.addView(nibOptions, LayoutParams(-1, context.dp(30)).apply {
+                topMargin = context.dp(5)
+            })
         } else {
-            val heading = context.label("橡皮擦粗细", 12, 0xFFD0D6E0.toInt(), true)
+            val heading = context.label("橡皮擦粗细", 12, STONE, true)
             panel.addView(heading)
         }
 
@@ -311,12 +337,12 @@ internal class AnnotationToolbar(
             this.max = max - min
             progress = width() - min
             contentDescription = if (eraser) "橡皮擦粗细" else "画笔粗细"
-            thumbTintList = ColorStateList.valueOf(0xFF93C5FD.toInt())
-            progressTintList = ColorStateList.valueOf(ACCENT_BLUE)
-            progressBackgroundTintList = ColorStateList.valueOf(0x4DFFFFFF)
+            thumbTintList = ColorStateList.valueOf(INK)
+            progressTintList = ColorStateList.valueOf(STONE)
+            progressBackgroundTintList = ColorStateList.valueOf(0x291C1B19)
             setPadding(context.dp(9), 0, context.dp(9), 0)
         }
-        val value = context.label("${width()} dp", 11, 0xFFC7D2E1.toInt(), true).apply {
+        val value = context.label("${width()} dp", 11, STONE, true).apply {
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
         }
         val presets = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
@@ -337,7 +363,7 @@ internal class AnnotationToolbar(
                 if (eraser) board.eraserWidth = current else board.penWidth = current
                 value.text = "$current dp"
                 dots.forEachIndexed { index, dot -> select(dot, current == widths[index]) }
-                preview?.invalidate()
+                preview?.updateStroke()
             }
 
             override fun onStartTrackingTouch(bar: SeekBar) = Unit
@@ -346,9 +372,35 @@ internal class AnnotationToolbar(
         return panel
     }
 
+    private fun nibOptions(preview: BrushPreview) = LinearLayout(context).apply {
+        gravity = Gravity.CENTER
+        visibility = if (board.brush == Brush.PRESSURE) VISIBLE else GONE
+        PenNib.entries.forEach { nib ->
+            val option = context.label(nib.title, 11, STONE, true).apply {
+                tag = nib
+                gravity = Gravity.CENTER
+                select(this, board.penNib == nib)
+                overlayClick {
+                    board.penNib = nib
+                    val options = parent as LinearLayout
+                    for (index in 0 until options.childCount) {
+                        val view = options.getChildAt(index)
+                        select(view, view.tag == nib)
+                    }
+                    preview.updateStroke()
+                    refresh()
+                }
+            }
+            addView(option, LayoutParams(0, -1, 1f).apply {
+                marginStart = context.dp(4)
+                marginEnd = context.dp(4)
+            })
+        }
+    }
+
     private class WidthDot(context: Context, size: Int) : View(context) {
         private val radius = context.dp(size) / 2f
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFE3EEFF.toInt() }
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = INK }
 
         override fun onDraw(canvas: Canvas) {
             canvas.drawCircle(width / 2f, height / 2f, radius, paint)
@@ -358,15 +410,20 @@ internal class AnnotationToolbar(
     private class BrushPreview(context: Context, private val board: DrawingOverlayView) : View(context) {
         private val renderer = InkRenderer()
         private val density = resources.displayMetrics.density
+        private var sample: InkStroke? = null
 
-        override fun onDraw(canvas: Canvas) {
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            updateStroke()
+        }
+
+        fun updateStroke() {
             val inset = context.dp(12)
             val span = width - inset * 2
             if (span <= 0) return
             val center = height / 2f
             val stroke = InkStroke(
                 board.brush, board.inkColor, board.penWidth * density * 0.82f,
-                false, inset.toFloat(), center, 0L, density
+                false, inset.toFloat(), center, 0L, density, board.penNib
             )
             for (step in 1..42) {
                 val fraction = step / 42f
@@ -374,22 +431,28 @@ internal class AnnotationToolbar(
                 stroke.append(inset + fraction * span, y, (step * (3f + fraction * 10f)).toLong())
             }
             stroke.finish()
-            renderer.draw(canvas, stroke)
+            sample = stroke
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            sample?.let { renderer.draw(canvas, it) }
         }
     }
 
     companion object {
         private val COLORS = listOf(
             listOf(
-                "红色" to DrawingOverlayView.DEFAULT_INK, "黄色" to 0xFFFACC15.toInt(),
-                "蓝色" to 0xFF3B82F6.toInt(), "绿色" to 0xFF22C55E.toInt(),
-                "黑色" to Color.BLACK, "白色" to Color.WHITE
+                "陶土红" to TERRACOTTA, "炭墨黑" to INK,
+                "钢笔蓝" to 0xFF3D5A80.toInt(), "松针绿" to SAGE,
+                "琥珀黄" to 0xFFD99B26.toInt(), "纯白" to Color.WHITE
             ),
             listOf(
-                "樱花粉" to 0xFFF9A8C7.toInt(), "香芋紫" to 0xFFC4B5FD.toInt(),
-                "活力橙" to 0xFFFB9A61.toInt(), "薄荷青" to 0xFF86DBCB.toInt(),
-                "焦糖棕" to 0xFFB67F60.toInt(), "雾霾蓝" to 0xFF8CA8C3.toInt()
+                "干枯玫瑰" to 0xFFD48C84.toInt(), "灰藕紫" to 0xFF9A8C98.toInt(),
+                "杏桃橘" to 0xFFE09F67.toInt(), "灰青绿" to 0xFF7CA59B.toInt(),
+                "焦糖褐" to 0xFF8D7B68.toInt(), "雾霾蓝" to 0xFF89A4C7.toInt()
             )
         )
+        private val COLOR_NAMES = COLORS.flatten().associate { (name, value) -> value to name }
     }
 }

@@ -8,9 +8,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
-import android.content.res.ColorStateList
+import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
+import android.graphics.Paint
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -20,7 +21,7 @@ import android.view.View
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Switch
+import android.widget.CompoundButton
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.view.ViewCompat
@@ -28,10 +29,14 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 
 class MainActivity : Activity() {
-    private lateinit var grantPermission: View
-    private lateinit var permissionStatus: View
-    private lateinit var toggleStatus: TextView
-    private lateinit var toggle: Switch
+    private lateinit var controlTitle: TextView
+    private lateinit var controlSubtitle: TextView
+    private lateinit var permissionDot: View
+    private lateinit var permissionStatus: TextView
+    private lateinit var permissionEntry: LinearLayout
+    private lateinit var permissionEntryLabel: TextView
+    private lateinit var permissionChevron: View
+    private lateinit var toggle: PaperSwitch
     private var updating = false
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = refresh()
@@ -53,14 +58,14 @@ class MainActivity : Activity() {
 
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(26), dp(22), dp(24))
+            setPadding(dp(24), dp(36), dp(24), dp(28))
         }
         val centered = FrameLayout(this).apply {
             addView(body, FrameLayout.LayoutParams(-1, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
         }
         val screen = ScrollView(this).apply {
             isFillViewport = true
-            setBackgroundColor(0xFFF3F6FB.toInt())
+            setBackgroundColor(PAPER)
             addView(centered)
         }
         ViewCompat.setOnApplyWindowInsetsListener(screen) { view, windowInsets ->
@@ -81,93 +86,47 @@ class MainActivity : Activity() {
         setContentView(screen)
 
         body.addView(header())
-        body.addView(permissionCard(), spaced(24))
-        body.addView(switchCard(), spaced(12))
-        body.addView(title("如何使用", 17).apply {
-            ViewCompat.setAccessibilityHeading(this, true)
-        }, spaced(26))
-        body.addView(guideCard(), spaced(10))
+        body.addView(controlCard(), spaced(27))
+        body.addView(guideCards(), spaced(14))
     }
 
     private fun header() = LinearLayout(this).apply {
-        gravity = Gravity.CENTER_VERTICAL
-        val mark = roundIcon(R.drawable.ic_brush, Color.WHITE, 0xFF3459D8.toInt(), 58, 28).apply {
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0xFF5596FF.toInt(), 0xFF5855DE.toInt())
-            ).apply { shape = GradientDrawable.OVAL }
-        }
-        addView(mark, LinearLayout.LayoutParams(dp(58), dp(58)))
-        val copy = LinearLayout(this@MainActivity).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(title("全局悬浮标注", 25))
-            addView(label("在题目和网页上直接圈画", 13, MUTED), spaced(3))
-        }
-        addView(copy, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(14) })
-    }
-
-    private fun permissionCard() = card().apply {
-        addView(title("悬浮窗权限", 17))
-        addView(label("允许画板显示在其他应用上层。", 14, MUTED), spaced(5))
-
-        grantPermission = label("立即开启权限", 14, Color.WHITE, true).apply {
-            gravity = Gravity.CENTER
-            minimumHeight = dp(44)
-            setPadding(dp(18), dp(8), dp(18), dp(8))
-            background = ripple(0xFF2563EB.toInt(), 22, 0x33FFFFFF)
-            overlayClick(::openOverlaySettings)
-        }
-        addView(grantPermission, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(14) })
-
-        permissionStatus = LinearLayout(this@MainActivity).apply {
+        orientation = LinearLayout.VERTICAL
+        val eyebrow = LinearLayout(this@MainActivity).apply {
             gravity = Gravity.CENTER_VERTICAL
-            val badge = LinearLayout(this@MainActivity).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(10), dp(6), dp(10), dp(6))
-                background = rounded(0xFFECFDF5.toInt(), 14)
-                addView(icon(R.drawable.ic_check, 0xFF059669.toInt()), LinearLayout.LayoutParams(dp(16), dp(16)))
-                addView(label("已授权", 13, 0xFF059669.toInt(), true), LinearLayout.LayoutParams(-2, -2).apply {
-                    marginStart = dp(5)
-                })
-            }
-            addView(badge)
-            addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
-            val manage = LinearLayout(this@MainActivity).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                minimumHeight = dp(44)
-                setPadding(dp(8), 0, dp(3), 0)
-                contentDescription = "去管理悬浮窗权限"
-                addView(label("去管理", 14, 0xFF245AC5.toInt(), true))
-                addView(icon(R.drawable.ic_chevron, 0xFF245AC5.toInt()), LinearLayout.LayoutParams(dp(15), dp(15)))
-                background = ripple(Color.TRANSPARENT, 12, 0x1F3B82F6)
-                overlayClick(::openOverlaySettings)
-            }
-            addView(manage)
+            addView(dot(6, TERRACOTTA), LinearLayout.LayoutParams(dp(6), dp(6)))
+            addView(label("SCREEN INK · 浮墨", 11, 0xFF8A857C.toInt(), true).apply {
+                letterSpacing = 0.18f
+            }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(9) })
         }
-        addView(permissionStatus, spaced(7))
+        addView(eyebrow, spaced(0))
+        val heading = label("随手批注，不扰视线。", 28, INK).apply {
+            typeface = Typeface.create("serif", Typeface.BOLD)
+            ViewCompat.setAccessibilityHeading(this, true)
+        }
+        addView(heading, spaced(13))
+        addView(label("在题目和网页上，随手留一笔。", 13, STONE), spaced(5))
     }
 
-    private fun switchCard() = card().apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        val mark = roundIcon(R.drawable.ic_brush, 0xFF2563EB.toInt(), 0xFFEAF2FF.toInt(), 42, 20)
-        addView(mark, LinearLayout.LayoutParams(dp(42), dp(42)))
+    private fun controlCard() = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = rounded(Color.WHITE, 28, HAIRLINE)
+        elevation = dp(1).toFloat()
+        setPadding(dp(17), dp(12), dp(17), dp(9))
+
+        val switchRow = LinearLayout(this@MainActivity).apply {
+            gravity = Gravity.CENTER_VERTICAL
+        }
         val copy = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.VERTICAL
-            addView(title("悬浮球", 16))
-            toggleStatus = label("", 13, MUTED)
-            addView(toggleStatus, spaced(3))
+            controlTitle = label("", 17, INK, true)
+            controlSubtitle = label("", 12, STONE)
+            addView(controlTitle)
+            addView(controlSubtitle, spaced(4))
         }
-        addView(copy, LinearLayout.LayoutParams(0, -2, 1f).apply {
-            marginStart = dp(12)
-            marginEnd = dp(8)
-        })
-
-        toggle = Switch(this@MainActivity).apply {
-            contentDescription = "悬浮球开关"
-            minimumHeight = dp(48)
-            thumbTintList = switchColors(0xFF059669.toInt(), 0xFFF7FAFF.toInt())
-            trackTintList = switchColors(0xFF91DFCA.toInt(), 0xFFA6B6CC.toInt())
+        switchRow.addView(copy, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(9) })
+        toggle = PaperSwitch(this@MainActivity).apply {
+            contentDescription = "开启或关闭悬浮球"
             setOnCheckedChangeListener { _, checked ->
                 if (!updating) {
                     if (checked) requestStart()
@@ -176,59 +135,93 @@ class MainActivity : Activity() {
                 }
             }
         }
-        addView(toggle, LinearLayout.LayoutParams(-2, -2))
-    }
+        switchRow.addView(toggle, LinearLayout.LayoutParams(dp(52), dp(50)))
+        addView(switchRow, spaced(0))
 
-    private fun guideCard() = card().apply {
-        guide(this, 1, "打开画板", "轻点悬浮球展开工具栏。拖动球可换边，松手自动贴边。")
-        divider(this)
-        guide(this, 2, "标注或穿透", "选笔刷或颜色开始圈画。切到穿透后，可以继续滑动、翻页或缩放。")
-        divider(this)
-        guide(this, 3, "收起画板", "点 × 保留笔迹，长按 × 清屏后收起。退出悬浮服务会结束本次标注。")
-    }
-
-    private fun guide(parent: LinearLayout, step: Int, name: String, detail: String) {
-        val line = LinearLayout(this).apply { gravity = Gravity.TOP }
-        val number = label(step.toString(), 13, 0xFF245AC5.toInt(), true).apply {
-            gravity = Gravity.CENTER
-            background = rounded(0xFFEAF2FF.toInt(), 14)
-        }
-        line.addView(number, LinearLayout.LayoutParams(dp(28), dp(28)))
-        val copy = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(title(name, 14))
-            addView(label(detail, 13, MUTED).apply { setLineSpacing(dp(3).toFloat(), 1f) }, spaced(3))
-        }
-        line.addView(copy, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(11) })
-        parent.addView(line, spaced(0))
-    }
-
-    private fun divider(parent: LinearLayout) {
-        parent.addView(View(this).apply { setBackgroundColor(0xFFE9EEF5.toInt()) },
-            LinearLayout.LayoutParams(-1, dp(1)).apply {
-                topMargin = dp(11)
-                bottomMargin = dp(11)
-                marginStart = dp(39)
-            }
+        addView(View(this@MainActivity).apply { setBackgroundColor(HAIRLINE) },
+            LinearLayout.LayoutParams(-1, dp(1)).apply { topMargin = dp(12) }
         )
+
+        val permissions = LinearLayout(this@MainActivity).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(48)
+        }
+        permissionDot = dot(8, LIGHT_STONE)
+        permissions.addView(permissionDot, LinearLayout.LayoutParams(dp(8), dp(8)).apply { marginEnd = dp(9) })
+        permissionStatus = label("", 13, STONE)
+        permissions.addView(permissionStatus, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(6) })
+
+        permissionEntry = LinearLayout(this@MainActivity).apply {
+            gravity = Gravity.CENTER
+            minimumHeight = dp(38)
+            setPadding(dp(10), 0, dp(10), 0)
+            permissionEntryLabel = label("", 12, INK, true)
+            addView(permissionEntryLabel)
+            permissionChevron = icon(R.drawable.ic_chevron, STONE)
+            addView(permissionChevron, LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginStart = dp(4) })
+            overlayClick(::openOverlaySettings)
+        }
+        permissions.addView(permissionEntry, LinearLayout.LayoutParams(-2, -2))
+        addView(permissions, spaced(3))
     }
 
-    private fun title(value: String, size: Int) = label(value, size, 0xFF18263C.toInt(), true)
-
-    private fun card() = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        background = rounded(Color.WHITE, 20, 0xFFE5EBF4.toInt())
-        setPadding(dp(16), dp(15), dp(16), dp(15))
+    private fun guideCards() = LinearLayout(this).apply {
+        gravity = Gravity.TOP
+        val guides = listOf(
+            Triple(R.drawable.ic_dock, "贴边浮球", "拖动贴边\n轻点即用"),
+            Triple(R.drawable.ic_layers, "保留穿透", "滑动页面\n笔迹留屏"),
+            Triple(R.drawable.ic_brush, "六种笔触", "写字圈画\n随手换笔")
+        )
+        guides.forEachIndexed { index, (glyph, title, detail) ->
+            val guide = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = rounded(Color.WHITE, 16, HAIRLINE)
+                elevation = dp(1).toFloat()
+                setPadding(dp(11), dp(12), dp(10), dp(12))
+                addView(icon(glyph, ICON_INK), LinearLayout.LayoutParams(dp(18), dp(18)))
+                addView(label(title, 13, INK, true), spaced(7))
+                addView(label(detail, 12, STONE).apply { setLineSpacing(dp(2).toFloat(), 1f) }, spaced(4))
+            }
+            addView(guide, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                if (index > 0) marginStart = dp(8)
+            })
+        }
     }
 
-    private fun roundIcon(resource: Int, tint: Int, fill: Int, diameter: Int, size: Int) = FrameLayout(this).apply {
-        background = rounded(fill, diameter / 2)
-        addView(icon(resource, tint), FrameLayout.LayoutParams(dp(size), dp(size), Gravity.CENTER))
+    private fun dot(size: Int, color: Int) = View(this).apply {
+        background = rounded(color, size)
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
-    private fun switchColors(checked: Int, unchecked: Int) = ColorStateList(
-        arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(checked, unchecked)
-    )
+    private class PaperSwitch(context: Context) : CompoundButton(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val density = resources.displayMetrics.density
+
+        init {
+            buttonDrawable = null
+            background = context.ripple(Color.TRANSPARENT, 24, HAIRLINE)
+            isFocusable = true
+        }
+
+        override fun getAccessibilityClassName(): CharSequence = "android.widget.Switch"
+
+        override fun setChecked(checked: Boolean) {
+            super.setChecked(checked)
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val left = width / 2f - 22f * density
+            val right = width / 2f + 22f * density
+            val centerY = height / 2f
+            val radius = 12f * density
+            paint.color = if (isChecked) INK else 0xFFDDD8CE.toInt()
+            canvas.drawRoundRect(left, centerY - radius, right, centerY + radius, radius, radius, paint)
+            paint.color = WARM_WHITE
+            val knobX = if (isChecked) right - radius else left + radius
+            canvas.drawCircle(knobX, centerY, 9f * density, paint)
+        }
+    }
 
     override fun onStart() {
         super.onStart()
@@ -250,11 +243,18 @@ class MainActivity : Activity() {
 
     private fun refresh() {
         val allowed = Settings.canDrawOverlays(this)
-        grantPermission.visibility = if (allowed) View.GONE else View.VISIBLE
-        permissionStatus.visibility = if (allowed) View.VISIBLE else View.GONE
+        val enabled = OverlayService.running
+        controlTitle.text = if (allowed) "悬浮画板已就绪" else "悬浮画板"
+        controlSubtitle.text = if (enabled) "轻点悬浮球，开始批注" else "开启悬浮球即可使用"
+        permissionDot.background = rounded(if (allowed) SAGE else LIGHT_STONE, 8)
+        permissionStatus.text = if (allowed) "悬浮窗权限已开启" else "悬浮窗权限未开启"
+        permissionEntryLabel.text = if (allowed) "管理" else "开启权限"
+        permissionEntryLabel.setTextColor(if (allowed) INK else WARM_WHITE)
+        permissionEntry.background = if (allowed) ripple(Color.TRANSPARENT, 19, HAIRLINE)
+            else ripple(INK, 19, 0x24FFFFFF)
+        permissionChevron.visibility = if (allowed) View.VISIBLE else View.GONE
         updating = true
-        toggle.isChecked = OverlayService.running
-        toggleStatus.text = if (OverlayService.running) "已开启" else "已关闭"
+        toggle.isChecked = enabled
         updating = false
     }
 
@@ -304,6 +304,5 @@ class MainActivity : Activity() {
 
     companion object {
         private const val NOTIFICATION_REQUEST = 1
-        private val MUTED = 0xFF4B5C75.toInt()
     }
 }

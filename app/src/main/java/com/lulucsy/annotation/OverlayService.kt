@@ -46,7 +46,7 @@ class OverlayService : Service() {
     private var docked = false
     private val positionedArea = Rect()
     private var ballMotion: ValueAnimator? = null
-    private val ballSize get() = overlayContext.dp(46)
+    private val ballSize get() = overlayContext.dp(44)
     private val notifications get() = getSystemService(NotificationManager::class.java)
     private val idleBall = Runnable {
         if (!ball.isAttachedToWindow || ball.isPressed) return@Runnable
@@ -237,7 +237,7 @@ class OverlayService : Service() {
         val ballX = edgeBallX(area)
         val ballY = targetBallY(area)
         val overlaps = ballX < left + capsuleWidth && ballX + ballSize > left &&
-            ballY < top + overlayContext.dp(46) && ballY + ballSize > top
+            ballY < top + overlayContext.dp(44) && ballY + ballSize > top
         val capsuleTop = if (overlaps) ballY + ballSize + gap else top
         toolbarParams.y = capsuleTop - gap
         toolbarParams.x = area.centerX() - screenWidth() / 2

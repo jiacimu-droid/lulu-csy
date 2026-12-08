@@ -18,6 +18,7 @@ internal sealed interface DrawAction {
 
 internal class DrawingOverlayView(context: Context) : View(context) {
     var brush = Brush.PRESSURE
+    var penNib = PenNib.PRESSURE
     var erasing = false
     var inkColor = DEFAULT_INK
     var penWidth = 4
@@ -36,7 +37,7 @@ internal class DrawingOverlayView(context: Context) : View(context) {
     private val density = resources.displayMetrics.density
     private val renderer = InkRenderer()
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0x803B82F6.toInt()
+        color = 0x59C85A32
         strokeWidth = density * 1.5f
         style = Paint.Style.STROKE
     }
@@ -124,7 +125,10 @@ internal class DrawingOverlayView(context: Context) : View(context) {
                 dismissingPanel = onStartGesture()
                 pointer = event.getPointerId(0)
                 val width = if (erasing) eraserWidth else penWidth
-                pending = InkStroke(brush, inkColor, width * density, erasing, event.x, event.y, event.eventTime, density)
+                pending = InkStroke(
+                    brush, inkColor, width * density, erasing, event.x, event.y,
+                    event.eventTime, density, penNib
+                )
             }
             MotionEvent.ACTION_MOVE -> {
                 val index = event.findPointerIndex(pointer)
@@ -153,6 +157,6 @@ internal class DrawingOverlayView(context: Context) : View(context) {
     }
 
     companion object {
-        val DEFAULT_INK = Color.rgb(248, 82, 100)
+        val DEFAULT_INK = INK
     }
 }
