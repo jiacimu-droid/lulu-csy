@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - global-annotation-board
+    tags:
+      - 'annotation-v*'
   workflow_dispatch:
 
 permissions:
@@ -11,11 +13,13 @@ permissions:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/global-annotation-board'
+    if: github.ref == 'refs/heads/global-annotation-board' || startsWith(github.ref, 'refs/tags/annotation-v')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-java@v4
         with:
@@ -23,12 +27,26 @@ jobs:
           java-version: '17'
 
       - name: Install Android SDK packages
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.1"
+        shell: bash
+        run: |
+          sdk="$RUNNER_TEMP/android-sdk"
+          archive="$RUNNER_TEMP/android-command-line-tools.zip"
+          mkdir -p "$sdk/cmdline-tools"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip \
+            --output "$archive"
+          printf '%s  %s\n' d313adb7aedccf6cf0cfca51ec180f0059f5f8f8 "$archive" | sha1sum --check
+          unzip -q "$archive" -d "$sdk/cmdline-tools"
+          mv "$sdk/cmdline-tools/cmdline-tools" "$sdk/cmdline-tools/latest"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          "$manager" --sdk_root="$sdk" --licenses < <(yes)
+          "$manager" --sdk_root="$sdk" "platform-tools" "platforms;android-35" "build-tools;35.0.1"
+          printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk" "$sdk" >> "$GITHUB_ENV"
 
       - name: Build and lint
         run: ./gradlew :app:assembleDebug :app:lintDebug
 
-      - name: Verify and upload the debug APK
+      - name: Verify debug APK
         run: |
           apk=app/build/outputs/apk/debug/app-debug.apk
           "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify "$apk"
@@ -39,3 +57,30 @@ jobs:
           name: global-annotation-board-debug
           path: global-annotation-board-debug.apk
           if-no-files-found: error
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/annotation-v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: global-annotation-board-debug
+
+      - name: Publish GitHub prerelease with APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          version="${RELEASE_TAG#annotation-v}"
+          gh release create "$RELEASE_TAG" global-annotation-board-debug.apk \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
+            --title "全局悬浮标注画板 $version（预发行）" --notes-file - <<'NOTES'
+          Kotlin 原生悬浮标注应用，支持 Android 8.0 及以上。可在其他应用上方使用画笔、荧光笔和橡皮擦，切换至穿透模式后继续操作底层页面。
+
+          请在 Assets 中下载 `global-annotation-board-debug.apk`。安装后授权「显示在其他应用上层」，再开启悬浮球。
+
+          此版本为调试签名 APK，已通过自动构建、Lint 和签名验证。跨应用触摸效果尚未做真机验证。
+          NOTES
