@@ -46,6 +46,9 @@ class OverlayService : Service() {
     private var leftSide = false
     private var verticalPosition = 0.42f
     private var docked = false
+    private var toolbarXFraction: Float? = null
+    private var toolbarYFraction: Float? = null
+    private val toolbarPositionPrefs get() = getSharedPreferences("toolbar_position", MODE_PRIVATE)
     private val positionedArea = Rect()
     private var ballMotion: ValueAnimator? = null
     private val ballSize get() = overlayContext.dp(44)
@@ -160,10 +163,20 @@ class OverlayService : Service() {
         canvasParams = window(-1, -1, Gravity.TOP or Gravity.LEFT).apply {
             title = "标注画布"
         }
-        toolbarParams = window(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+        toolbarParams = window(-2, -2, Gravity.TOP or Gravity.LEFT).apply {
             title = "标注工具栏"
             flags = flags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
+        }
+        if (toolbarPositionPrefs.contains("x") && toolbarPositionPrefs.contains("y")) {
+            toolbarXFraction = toolbarPositionPrefs.getFloat("x", 0.5f).coerceIn(0f, 1f)
+            toolbarYFraction = toolbarPositionPrefs.getFloat("y", 0f).coerceIn(0f, 1f)
+        }
+        installToolbarDrag(toolbar.dragHandle)
+        toolbar.addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
+            if (toolbar.isAttachedToWindow && (r - l != oldR - oldL || b - t != oldB - oldT)) {
+                toolbar.post { if (toolbar.isAttachedToWindow) positionToolbar(safeArea()) }
+            }
         }
         ballParams = window(ballSize, ballSize, Gravity.TOP or Gravity.LEFT).apply {
             title = "标注悬浮球"
@@ -212,6 +225,7 @@ class OverlayService : Service() {
             remove(ball)
             updateCanvasMode()
             windows.addView(board, canvasParams)
+            positionToolbar(safeArea())
             windows.addView(toolbar, toolbarParams)
             windows.addView(ball, ballParams)
             scheduleIdle()
@@ -243,21 +257,104 @@ class OverlayService : Service() {
         if (ball.isAttachedToWindow) windows.updateViewLayout(ball, ballParams)
     }
 
+    private fun toolbarCollapsedWidth(area: Rect): Int =
+        (toolbar.capsuleSize((area.width() - overlayContext.dp(16)).coerceAtLeast(1)) +
+            overlayContext.dp(16)).coerceAtMost(area.width().coerceAtLeast(1))
+
+    private fun toolbarCollapsedHeight() = overlayContext.dp(44) + 2 * overlayContext.dp(8)
+
     private fun positionToolbar(area: Rect) {
-        val width = (area.width() - overlayContext.dp(16)).coerceAtLeast(1)
-        val capsuleWidth = toolbar.capsuleSize(width)
         val gap = overlayContext.dp(8)
-        val top = area.top + gap
-        val left = area.centerX() - capsuleWidth / 2
+        val width = (area.width() - 2 * gap).coerceAtLeast(1)
+        toolbar.fit(width, (area.height() - 2 * gap).coerceAtLeast(1))
+        val collapsedWidth = toolbarCollapsedWidth(area)
+        val collapsedHeight = toolbarCollapsedHeight()
+        val xRange = max(0, area.width() - collapsedWidth)
+        val yRange = max(0, area.height() - collapsedHeight)
+        val defaultX = area.left + xRange / 2
         val ballX = edgeBallX(area)
         val ballY = targetBallY(area)
-        val overlaps = ballX < left + capsuleWidth && ballX + ballSize > left &&
-            ballY < top + overlayContext.dp(44) && ballY + ballSize > top
-        val capsuleTop = if (overlaps) ballY + ballSize + gap else top
-        toolbarParams.y = capsuleTop - gap
-        toolbarParams.x = area.centerX() - screenWidth() / 2
-        toolbar.fit(width, area.bottom - capsuleTop - gap)
-        if (toolbar.isAttachedToWindow) windows.updateViewLayout(toolbar, toolbarParams)
+        val overlaps = ballX < defaultX + collapsedWidth && ballX + ballSize > defaultX &&
+            ballY < area.top + collapsedHeight && ballY + ballSize > area.top
+        val defaultY = if (overlaps) ballY + ballSize + gap else area.top
+        val desiredX = toolbarXFraction?.let { area.left + (xRange * it).roundToInt() } ?: defaultX
+        val desiredY = toolbarYFraction?.let { area.top + (yRange * it).roundToInt() } ?: defaultY
+        // When a brush/palette panel opens, keep the entire expanded window on
+        // screen. Closing it returns the capsule to its saved drag position.
+        val actualWidth = max(collapsedWidth, toolbar.width)
+        val actualHeight = max(collapsedHeight, toolbar.height)
+        val nextX = desiredX.coerceIn(area.left, max(area.left, area.right - actualWidth))
+        val nextY = desiredY.coerceIn(area.top, max(area.top, area.bottom - actualHeight))
+        if (toolbarParams.x != nextX || toolbarParams.y != nextY) {
+            toolbarParams.x = nextX
+            toolbarParams.y = nextY
+            if (toolbar.isAttachedToWindow) windows.updateViewLayout(toolbar, toolbarParams)
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun installToolbarDrag(handle: View) {
+        val slop = ViewConfiguration.get(overlayContext).scaledTouchSlop
+        var startX = 0f
+        var startY = 0f
+        var originX = 0
+        var originY = 0
+        var pointer = MotionEvent.INVALID_POINTER_ID
+        var dragging = false
+        handle.setOnTouchListener { target, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    pointer = event.getPointerId(0)
+                    startX = event.rawX
+                    startY = event.rawY
+                    originX = toolbarParams.x
+                    originY = toolbarParams.y
+                    dragging = false
+                    target.isPressed = true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (event.findPointerIndex(pointer) == 0) {
+                        val dx = event.rawX - startX
+                        val dy = event.rawY - startY
+                        if (!dragging && dx * dx + dy * dy > slop * slop) {
+                            dragging = true
+                            toolbar.closePanel()
+                            target.isPressed = false
+                        }
+                        if (dragging) {
+                            val area = safeArea()
+                            val xRange = max(0, area.width() - toolbarCollapsedWidth(area))
+                            val yRange = max(0, area.height() - toolbarCollapsedHeight())
+                            val x = (originX + dx.roundToInt() - area.left).coerceIn(0, xRange)
+                            val y = (originY + dy.roundToInt() - area.top).coerceIn(0, yRange)
+                            // Preserve a previous horizontal anchor when a narrow
+                            // portrait screen temporarily has no horizontal room.
+                            if (xRange > 0) toolbarXFraction = x.toFloat() / xRange
+                            else if (toolbarXFraction == null) toolbarXFraction = 0.5f
+                            if (yRange > 0) toolbarYFraction = y.toFloat() / yRange
+                            else if (toolbarYFraction == null) toolbarYFraction = 0f
+                            positionToolbar(area)
+                        }
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_CANCEL -> {
+                    val cancelled = event.actionMasked == MotionEvent.ACTION_CANCEL
+                    if (pointer != MotionEvent.INVALID_POINTER_ID &&
+                        (cancelled || event.getPointerId(event.actionIndex) == pointer)) {
+                        pointer = MotionEvent.INVALID_POINTER_ID
+                        target.isPressed = false
+                        if (dragging) {
+                            toolbarPositionPrefs.edit()
+                                .putFloat("x", toolbarXFraction ?: 0.5f)
+                                .putFloat("y", toolbarYFraction ?: 0f).apply()
+                            positionToolbar(safeArea())
+                        }
+                        dragging = false
+                    }
+                }
+            }
+            true
+        }
     }
 
     private fun edgeBallX(area: Rect) = if (leftSide) area.left else max(area.left, area.right - ballSize)
