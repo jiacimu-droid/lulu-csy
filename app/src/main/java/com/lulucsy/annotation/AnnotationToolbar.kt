@@ -43,6 +43,24 @@ internal class AnnotationToolbar(
     private val controls = HorizontalScrollView(context).apply {
         isHorizontalScrollBarEnabled = false
         overScrollMode = OVER_SCROLL_NEVER
+    }
+    // The handle is outside the scrolling controls, so it is always reachable.
+    val dragHandle: View = object : View(context) {
+        private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = STONE }
+        override fun onDraw(canvas: Canvas) {
+            for (x in -1..1) for (y in -1..1) {
+                canvas.drawCircle(width / 2f + x * context.dp(5),
+                    height / 2f + y * context.dp(5), context.dp(2).toFloat() * 0.75f, dot)
+            }
+        }
+    }.apply {
+        contentDescription = "拖动移动工具栏"
+        background = context.ripple(Color.TRANSPARENT, 19, HAIRLINE)
+    }
+    private val capsule = LinearLayout(context).apply {
+        orientation = HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        layoutDirection = LAYOUT_DIRECTION_LTR
         background = context.rounded(CAPSULE_BACKGROUND, 22, 0x171C1B19)
         elevation = context.dp(8).toFloat()
         if (android.os.Build.VERSION.SDK_INT >= 28) {
@@ -133,7 +151,9 @@ internal class AnnotationToolbar(
         }
         row.addView(close, LayoutParams(context.dp(34), context.dp(38)))
         controls.addView(row, FrameLayout.LayoutParams(-2, -1))
-        addView(controls, LayoutParams(-2, context.dp(44)))
+        capsule.addView(dragHandle, LayoutParams(context.dp(32), context.dp(44)))
+        capsule.addView(controls, LayoutParams(0, context.dp(44), 1f))
+        addView(capsule, LayoutParams(-2, context.dp(44)))
         addView(panelViewport, LayoutParams(context.dp(264), -2).apply { topMargin = context.dp(8) })
         refresh()
     }
@@ -143,7 +163,11 @@ internal class AnnotationToolbar(
             widthLimit = availableWidth
             requestLayout()
         }
-        heightLimit = (availableHeight - context.dp(52)).coerceAtLeast(context.dp(38))
+        val capsuleWidth = capsuleSize(availableWidth)
+        if (capsule.layoutParams.width != capsuleWidth) {
+            capsule.layoutParams = capsule.layoutParams.apply { width = capsuleWidth }
+        }
+        heightLimit = (availableHeight - context.dp(52)).coerceAtLeast(1)
         sizePanel()
     }
 
@@ -168,7 +192,7 @@ internal class AnnotationToolbar(
 
     fun capsuleSize(availableWidth: Int): Int {
         row.measure(MeasureSpec.UNSPECIFIED, MeasureSpec.makeMeasureSpec(context.dp(44), MeasureSpec.EXACTLY))
-        return minOf(row.measuredWidth, availableWidth)
+        return minOf(row.measuredWidth + context.dp(32), availableWidth)
     }
 
     fun refresh() {
