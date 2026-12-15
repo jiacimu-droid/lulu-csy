@@ -6,6 +6,8 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
+import android.widget.TextView
 import android.widget.LinearLayout
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.toJavaDuration
@@ -74,7 +76,7 @@ class ToolbarTest {
     private fun button(name: String) = (0 until strip.childCount).map(strip::getChildAt)
         .first { it.contentDescription?.startsWith(name) == true }
 
-    @Test fun dragFromAnyControlOrSeparatorCancelsChildClicks() {
+    @Test fun dragFromAnyControlCancelsChildClicks() {
         var rotations = 0
         toolbar.onRotate = { rotations++ }
         layout()
@@ -139,5 +141,70 @@ class ToolbarTest {
             assertTrue(upright.width() <= 60)
             assertTrue(upright.height() < screen.height())
         }
+    }
+
+    private fun find(view: View, label: String): View? {
+        if (view.contentDescription == label || (view as? TextView)?.text == label) return view
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) find(view.getChildAt(i), label)?.let { return it }
+        }
+        return null
+    }
+
+    @Test fun caseStartsEmptyAndSavesSeparateColorsAndWidthsOfTheSameBrush() {
+        layout()
+        assertTrue(PenCase(context).pens.isEmpty())
+        gesture(button("笔盒"), false)
+        layout()
+        fun item(name: String) = checkNotNull(find(toolbar, name)) { name }
+        board.brush = Brush.GEL
+        board.penWidth = 2
+        item("＋ 存入当前笔").performClick()
+        board.inkColor = 0xFFFFDA29.toInt()
+        board.penWidth = 6
+        item("＋ 存入当前笔").performClick()
+        item("＋ 存入当前笔").performClick()
+        assertEquals(2, PenCase(context).pens.size)
+        board.erasing = true
+        item("中性笔，炭墨黑，2 dp").performClick()
+        assertFalse(board.erasing)
+        assertEquals(INK, board.inkColor)
+        assertEquals(2, board.penWidth)
+        assertFalse(toolbar.dismissForDrawing())
+        item("中性笔，荧光黄，6 dp").performClick()
+        val restored = DrawingOverlayView(context)
+        assertEquals(6, restored.penWidth)
+        assertEquals(0xFFFFDA29.toInt(), restored.inkColor)
+        board.penWidth = 9
+        item("中性笔，荧光黄，6 dp").performLongClick()
+        item("用当前笔替换").performClick()
+        assertEquals(9, PenCase(context).pens.last().width)
+        item("中性笔，荧光黄，9 dp").performLongClick()
+        item("删除").performClick()
+        assertEquals(2, PenCase(context).pens.single().width)
+        item("中性笔，炭墨黑，2 dp").performLongClick()
+        item("删除").performClick()
+        assertTrue(PenCase(context).pens.isEmpty())
+    }
+
+    @Test fun savedPensRecallIndependentWidthsNibsAndStrengths() {
+        val box = PenCase(context)
+        val steel = SavedPen(Brush.PRESSURE, INK, 4, PenNib.CHISEL)
+        val smart = SavedPen(Brush.SMART, SAGE, 3, beauty = Beauty.STRONG)
+        box.save(steel)
+        box.save(smart)
+        val saved = PenCase(context).pens
+        assertEquals(listOf(steel, smart), saved)
+        saved[0].applyTo(board)
+        assertEquals(steel, SavedPen.current(board))
+        saved[1].applyTo(board)
+        assertEquals(smart, SavedPen.current(board))
+        val highlighter = SavedPen(Brush.MARKER, 0xFFFFDA29.toInt(), 8)
+        highlighter.applyTo(board)
+        assertEquals(highlighter, SavedPen.current(board))
+        saved[0].applyTo(board)
+        assertEquals(4, board.penWidth)
+        board.brush = Brush.MARKER
+        assertEquals(8, board.penWidth)
     }
 }

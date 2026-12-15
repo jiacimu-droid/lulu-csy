@@ -43,7 +43,12 @@ internal class DrawingOverlayView(context: Context, private val practice: Boolea
             preferences.edit().putString(BEAUTY_KEY, value.name).apply()
         }
     var erasing = false
-    var inkColor = DEFAULT_INK
+    var inkColor = if (practice) DEFAULT_INK else preferences.getInt("ink", DEFAULT_INK)
+        set(value) {
+            field = value
+            if (!practice) preferences.edit().putInt("ink", value).apply()
+        }
+
     private val widths = Brush.entries.associateWith {
         preferences.getInt("width_${it.name}", it.defaultWidth).coerceIn(1, 16)
     }.toMutableMap()

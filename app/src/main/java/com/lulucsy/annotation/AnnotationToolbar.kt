@@ -23,7 +23,8 @@ internal class AnnotationToolbar(
     private val onMode: () -> Unit,
     private val onCollapse: () -> Unit
 ) : FrameLayout(context) {
-    private enum class Panel { BRUSH, COLOR, ERASER }
+    private enum class Panel { BRUSH, COLOR, ERASER, PENS }
+    private val penCase = PenCase(context)
 
     private var panelType: Panel? = null
     var onGeometryChanged: () -> Unit = {}
@@ -67,7 +68,12 @@ internal class AnnotationToolbar(
         }
         clipToOutline = true
     }
-    private val separator = View(context).apply { setBackgroundColor(0x1A1C1B19) }
+    private val caseButton = context.label("笔盒", 12, SAGE, true).apply {
+        gravity = Gravity.CENTER
+        contentDescription = "笔盒"
+        background = context.ripple(SAGE_WASH, 15, HAIRLINE)
+        overlayClick { togglePanel(Panel.PENS) }
+    }
     private val modeIcon = context.icon(R.drawable.ic_draw_mode)
     private val modeLabel = context.label("标注", 13, WARM_WHITE, true).apply {
         maxLines = 1
@@ -112,7 +118,7 @@ internal class AnnotationToolbar(
         clipToPadding = false
         capsule.addView(dragHandle)
         tools.forEach { capsule.addView(it) }
-        capsule.addView(separator)
+        capsule.addView(caseButton, 3)
         capsule.addView(mode)
         capsule.addView(close)
         capsule.onHold(pen) {
@@ -153,7 +159,7 @@ internal class AnnotationToolbar(
         // Reserve a little horizontal travel on phones, without shrinking the
         // buttons further on very narrow displays. Upright frees the full width.
         val horizontal = minOf(width, (width - context.dp(20)).coerceIn(context.dp(296), context.dp(344)))
-        val length = maxOf(1, if (upright) minOf(context.dp(316), height) else horizontal)
+        val length = maxOf(1, if (upright) minOf(context.dp(342), height) else horizontal)
         if (stripLength != length || vertical != upright) {
             stripLength = length
             vertical = upright
@@ -161,7 +167,7 @@ internal class AnnotationToolbar(
             val end = context.dp(4)
             capsule.setPadding(0, 0, if (vertical) 0 else end, if (vertical) end else 0)
             dragHandle.contentDescription = if (vertical) "拖动工具栏，轻点横排" else "拖动工具栏，轻点竖排"
-            val compact = vertical || length < context.dp(332)
+            val compact = vertical || length < context.dp(344)
             modeIcon.visibility = if (compact) GONE else VISIBLE
             modeLabel.textSize = if (compact) 12f else 13f
             modeLabel.layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
@@ -172,15 +178,7 @@ internal class AnnotationToolbar(
                 else LinearLayout.LayoutParams(context.dp(along), context.dp(across), weight)
             dragHandle.layoutParams = cell(34, 44)
             tools.forEach { it.layoutParams = cell(0, 38, 1f) }
-            separator.layoutParams = cell(1, 16).apply {
-                if (vertical) {
-                    topMargin = context.dp(6)
-                    bottomMargin = context.dp(6)
-                } else {
-                    marginStart = context.dp(6)
-                    marginEnd = context.dp(6)
-                }
-            }
+            caseButton.layoutParams = cell(36, 32)
             mode.layoutParams = when {
                 vertical -> cell(36, 36)
                 compact -> cell(44, 30)
@@ -269,13 +267,16 @@ internal class AnnotationToolbar(
         select(pen, !board.erasing)
         select(erase, board.erasing)
         colorDot.tint = board.inkColor
-        val name = COLOR_NAMES.getValue(board.inkColor)
+        val name = COLOR_NAMES[board.inkColor] ?: "自选色"
         colorDot.contentDescription = "选择颜色，当前$name"
         undo.isEnabled = board.canUndo
         undo.alpha = if (board.canUndo) 1f else 0.26f
         clear.isEnabled = board.canClear
         clear.alpha = if (board.canClear) 1f else 0.26f
     }
+
+    // Keep the pen case open for repeated one-tap switches while writing.
+    fun dismissForDrawing(): Boolean = panelType != Panel.PENS && closePanel()
 
     fun closePanel(): Boolean {
         if (panelType == null) return false
@@ -321,6 +322,7 @@ internal class AnnotationToolbar(
         if (target == previous) return
         panelType = target
         val panel = when (target) {
+            Panel.PENS -> PenCasePanel(context, board, penCase, ::refresh, onGeometryChanged)
             Panel.BRUSH -> widthPanel(false)
             Panel.COLOR -> palette()
             Panel.ERASER -> widthPanel(true)
@@ -513,7 +515,7 @@ internal class AnnotationToolbar(
             listOf(
                 "陶土红" to TERRACOTTA, "炭墨黑" to INK,
                 "钢笔蓝" to 0xFF3D5A80.toInt(), "松针绿" to SAGE,
-                "琥珀黄" to 0xFFD99B26.toInt(), "纯白" to Color.WHITE
+                "琥珀黄" to 0xFFD99B26.toInt(), "荧光黄" to 0xFFFFDA29.toInt(), "纯白" to Color.WHITE
             ),
             listOf(
                 "干枯玫瑰" to 0xFFD48C84.toInt(), "灰藕紫" to 0xFF9A8C98.toInt(),
@@ -521,6 +523,6 @@ internal class AnnotationToolbar(
                 "焦糖褐" to 0xFF8D7B68.toInt(), "雾霾蓝" to 0xFF89A4C7.toInt()
             )
         )
-        private val COLOR_NAMES = COLORS.flatten().associate { (name, value) -> value to name }
+        val COLOR_NAMES = COLORS.flatten().associate { (name, value) -> value to name }
     }
 }

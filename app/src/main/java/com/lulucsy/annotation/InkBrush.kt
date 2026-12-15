@@ -121,6 +121,25 @@ internal class InkStroke(
                 val smoothed = lastRadius + (radius - lastRadius) * smoothing
                 val midpoint = (lastRadius + smoothed) / 2f
                 val endDistance = travelled + distance / 2f
+                // Preserve a deliberate bend instead of rounding off a large
+                // part of a sparsely sampled horizontal-to-vertical stroke.
+                if (tip == WritingTip.SMART && form == StrokeForm.TURN) {
+                    val ax = lastX - middleX
+                    val ay = lastY - middleY
+                    val before = hypot(ax, ay)
+                    if (before >= 2f * density && distance >= 4f * density &&
+                        ax * dx + ay * dy < 0.42f * before * distance) {
+                        val t = beauty.amount
+                        val cx = middleX + ax * t
+                        val cy = middleY + ay * t
+                        val cd = middleDistance + (travelled - middleDistance) * t
+                        appendOutline(cx, cy, lastRadius, cd)
+                        middleX = cx
+                        middleY = cy
+                        middleRadius = lastRadius
+                        middleDistance = cd
+                    }
+                }
                 appendOutline(mx, my, midpoint, endDistance)
                 middleRadius = midpoint
                 lastRadius = smoothed

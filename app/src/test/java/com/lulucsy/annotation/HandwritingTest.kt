@@ -58,4 +58,13 @@ class HandwritingTest {
         assertTrue(smart.finishScale(StrokeForm.HORIZONTAL, Beauty.NATURAL, 1f, 0f) >
             smart.finishScale(StrokeForm.LEFT_FALLING, Beauty.NATURAL, 1f, 0f))
     }
+
+    @Test fun strongModeStraightensLargerWobblesAndKeepsWritingEndpoints() {
+        val raw = points(0 to 0, 15 to 4, 25 to -5, 40 to 6, 55 to -3, 70 to 0)
+        val result = refine(raw, Beauty.STRONG)
+        assertEquals(StrokeForm.HORIZONTAL, result.form)
+        assertTrue(result.points.all { abs(it.y) < 0.2f })
+        assertEquals(raw.first(), result.points.first())
+        assertEquals(raw.last(), result.points.last())
+    }
 }

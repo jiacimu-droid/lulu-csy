@@ -37,7 +37,7 @@ internal enum class WritingTip(val entry: Float, val taper: Float = 0f) {
     CURSIVE(0.17f, 3.7f),
     BENT(0.37f),
     PENCIL(0.35f),
-    SMART(0.35f, 1.9f);
+    SMART(0.32f, 2.7f);
 
     // Finger input often reports a constant pressure of 1. Use speed in that
     // case. A stylus contributes real pressure, including historical samples.
@@ -64,10 +64,10 @@ internal enum class WritingTip(val entry: Float, val taper: Float = 0f) {
         val lift = (remaining / taper).coerceIn(0f, 1f)
         if (this != SMART) return 0.07f + 0.93f * lift
         val body = when (form) {
-            StrokeForm.HORIZONTAL -> 0.89f + 0.25f * progress
-            StrokeForm.VERTICAL -> 1.08f
-            StrokeForm.LEFT_FALLING -> 1.12f - 0.49f * progress
-            StrokeForm.RIGHT_FALLING -> 0.82f + 0.58f * progress
+            StrokeForm.HORIZONTAL -> 0.75f + 0.38f * progress
+            StrokeForm.VERTICAL -> 1.22f
+            StrokeForm.LEFT_FALLING -> 1.22f - 0.70f * progress
+            StrokeForm.RIGHT_FALLING -> 0.68f + 0.93f * progress
             StrokeForm.TURN -> 1.04f
             else -> 1f
         }

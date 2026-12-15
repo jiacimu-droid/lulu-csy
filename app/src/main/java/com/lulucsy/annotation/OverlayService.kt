@@ -168,7 +168,7 @@ class OverlayService : Service() {
         board = DrawingOverlayView(overlayContext)
         toolbar = AnnotationToolbar(overlayContext, board, { setDrawing(!drawing) }, ::hideBoard)
         board.onHistoryChanged = toolbar::refresh
-        board.onStartGesture = toolbar::closePanel
+        board.onStartGesture = toolbar::dismissForDrawing
         canvasParams = window(-1, -1, Gravity.TOP or Gravity.LEFT).apply {
             title = "标注画布"
         }

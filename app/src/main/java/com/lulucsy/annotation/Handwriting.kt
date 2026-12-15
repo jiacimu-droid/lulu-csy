@@ -4,7 +4,7 @@ import kotlin.math.abs
 import kotlin.math.hypot
 
 internal enum class Beauty(val title: String, val amount: Float) {
-    LIGHT("轻柔", 0.32f), NATURAL("自然", 0.62f), STRONG("明显", 0.88f)
+    LIGHT("轻柔", 0.32f), NATURAL("自然", 0.72f), STRONG("明显", 0.98f)
 }
 
 internal enum class StrokeForm { DOT, HORIZONTAL, VERTICAL, LEFT_FALLING, RIGHT_FALLING, TURN, CURVE }
@@ -23,7 +23,8 @@ internal object Handwriting {
         val dx = last.x - first.x
         val dy = last.y - first.y
         val chord = first.distance(last)
-        val reach = (width * 0.8f + density * 2f).coerceIn(3f * density, 8f * density)
+        val reach = (width * 0.9f + density * (3f + beauty.amount * 5f))
+            .coerceIn(4f * density, 14f * density)
         var length = 0f
         var deviation = 0f
         var furthest = 0f
@@ -43,7 +44,10 @@ internal object Handwriting {
         if (length < 4f * density) return RefinedStroke(StrokeForm.DOT, points)
 
         // Work in the writer's own coordinate frame so an intentional slant survives.
-        val tolerance = minOf(4f * density, chord * 0.044f + density)
+        val axisAligned = abs(dy) <= abs(dx) * 0.24f || abs(dx) <= abs(dy) * 0.22f
+        val tolerance = if (axisAligned) {
+            minOf((4f + 6f * beauty.amount) * density, chord * (0.05f + 0.075f * beauty.amount) + density)
+        } else minOf(4f * density, chord * 0.044f + density)
         val direct = chord >= 7f * density && backtrack < 1.5f * density && deviation < tolerance
         var hasTurn = false
         val result = points.mapIndexed { index, p ->
@@ -77,7 +81,7 @@ internal object Handwriting {
                 shiftX = (left.x + t * (right.x - left.x) - p.x) * weight
                 shiftY = (left.y + t * (right.y - left.y) - p.y) * weight
             }
-            val limit = 2.5f * density
+            val limit = if (direct) tolerance else (2f + 3f * beauty.amount) * density
             val factor = beauty.amount * limit / maxOf(limit, hypot(shiftX, shiftY))
             p.copy(x = p.x + shiftX * factor, y = p.y + shiftY * factor)
         }
