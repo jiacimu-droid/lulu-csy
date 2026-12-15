@@ -1,6 +1,7 @@
 package com.lulucsy.annotation
 
 import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color
@@ -12,25 +13,12 @@ import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Shader
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.roundToInt
-
-internal enum class Brush(val title: String, val shortTitle: String) {
-    PRESSURE("压感钢笔", "钢笔"),
-    ROUND("经典圆笔", "圆笔"),
-    MARKER("荧光马克笔", "马克笔"),
-    NEON("霓虹发光笔", "霓虹笔"),
-    DASH("虚线笔", "虚线笔"),
-    STARDUST("星尘点点笔", "星尘笔")
-}
-
-internal enum class PenNib(val title: String) {
-    PRESSURE("压感圆尖"),
-    CHISEL("刀锋斜尖")
-}
 
 /** Coordinates and brush settings are captured in pixels for the whole stroke. */
 internal class InkStroke(
@@ -42,93 +30,164 @@ internal class InkStroke(
     val y: Float,
     time: Long,
     private val density: Float,
-    val penNib: PenNib = PenNib.PRESSURE
+    val penNib: PenNib = PenNib.PRESSURE,
+    private var beauty: Beauty = Beauty.NATURAL,
+    pressure: Float = Float.NaN
 ) {
     val path = Path().apply { moveTo(x, y) }
     val penOutline = Path()
     private val chisel = if (brush == Brush.PRESSURE && !erases && penNib == PenNib.CHISEL) {
         Chisel(width).also { it.stamp(penOutline, x, y) }
     } else null
+    private val tip = if (!erases && chisel == null) brush.tip else null
+    private var samples = if (tip != null && tip.taper > 0f) {
+        arrayListOf(InkPoint(x, y, time, pressure))
+    } else null
+    private var trace: Trace? = Trace(time, pressure)
     var moved = false
         private set
 
-    private var lastX = x
-    private var lastY = y
-    private var lastTime = time
-    private var middleX = x
-    private var middleY = y
-    private var middleRadius = width * 0.49f
-    private var lastRadius = middleRadius
-    private var speed = 0f
-
-    fun append(x: Float, y: Float, time: Long) {
-        val distance = hypot(x - lastX, y - lastY)
-        if (distance == 0f) return
-        val isPen = brush == Brush.PRESSURE && !erases
-        if (isPen && distance < density * 0.4f) return
-        val midpointX = (x + lastX) / 2f
-        val midpointY = (y + lastY) / 2f
-        path.quadTo(lastX, lastY, midpointX, midpointY)
-        if (isPen) {
-            val sampleSpeed = distance / density / (time - lastTime).coerceAtLeast(1)
-            speed += (sampleSpeed.coerceAtMost(3f) - speed) * 0.45f
-            val radius = width * (0.72f - 0.45f * (speed / 1.7f).coerceIn(0f, 1f))
-            val smoothed = lastRadius * 0.58f + radius * 0.42f
-            val midpointRadius = (lastRadius + smoothed) / 2f
-            appendOutline(midpointX, midpointY, midpointRadius, distance)
-            middleRadius = midpointRadius
-            lastRadius = smoothed
-        }
-        middleX = midpointX
-        middleY = midpointY
-        lastX = x
-        lastY = y
-        lastTime = time
+    fun append(x: Float, y: Float, time: Long, pressure: Float = Float.NaN) {
+        val live = trace ?: return
+        val distance = hypot(x - live.lastX, y - live.lastY)
+        if (distance == 0f || ((tip != null || chisel != null) && distance < density * 0.4f)) return
+        samples?.add(InkPoint(x, y, time, pressure))
+        live.append(x, y, time, pressure)
         moved = true
     }
 
-    fun finish() {
-        if (!moved) return
-        path.lineTo(lastX, lastY)
-        if (brush == Brush.PRESSURE && !erases) {
-            val endRadius = lastRadius * 0.72f
-            appendOutline(lastX, lastY, endRadius, hypot(lastX - middleX, lastY - middleY))
-        }
+    fun refreshPractice(level: Beauty) {
+        if (level == beauty || samples == null) return
+        beauty = level
+        finish(keepSamples = true)
     }
 
-    private fun appendOutline(endX: Float, endY: Float, endRadius: Float, distance: Float) {
-        val steps = ceil(distance / max(1f, density * 2f)).toInt().coerceIn(1, 48)
-        if (!moved && chisel == null) penOutline.addCircle(middleX, middleY, middleRadius, Path.Direction.CW)
-        var previousX = middleX
-        var previousY = middleY
-        var previousRadius = middleRadius
-        for (step in 1..steps) {
-            val t = step.toFloat() / steps
-            val u = 1f - t
-            val nextX = u * u * middleX + 2f * u * t * lastX + t * t * endX
-            val nextY = u * u * middleY + 2f * u * t * lastY + t * t * endY
-            val nextRadius = u * middleRadius + t * endRadius
-            val dx = nextX - previousX
-            val dy = nextY - previousY
-            val length = hypot(dx, dy)
-            if (length > 0f) {
-                val nib = chisel
-                if (nib != null) {
-                    nib.sweep(penOutline, previousX, previousY, nextX, nextY)
-                } else {
-                    val nx = -dy / length
-                    val ny = dx / length
-                    penOutline.moveTo(previousX + nx * previousRadius, previousY + ny * previousRadius)
-                    penOutline.lineTo(previousX - nx * previousRadius, previousY - ny * previousRadius)
-                    penOutline.lineTo(nextX - nx * nextRadius, nextY - ny * nextRadius)
-                    penOutline.lineTo(nextX + nx * nextRadius, nextY + ny * nextRadius)
-                    penOutline.close()
-                    penOutline.addCircle(nextX, nextY, nextRadius, Path.Direction.CW)
-                }
+    fun finish(keepSamples: Boolean = false) {
+        val points = samples
+        if (moved && points != null) {
+            // Paint live incrementally. Only on lift do we know the stroke's form
+            // and how far its tip is from each sample (independent of event rate).
+            val refined = if (brush == Brush.SMART) Handwriting.refine(points, density, width, beauty)
+                else RefinedStroke(StrokeForm.CURVE, points)
+            val marks = refined.points
+            var length = 0f
+            for (i in 1..marks.lastIndex) length += marks[i].distance(marks[i - 1])
+            penOutline.rewind()
+            val first = marks.first()
+            val final = Trace(first.time, first.pressure, length, refined.form)
+            for (i in 1..marks.lastIndex) {
+                val mark = marks[i]
+                final.append(mark.x, mark.y, mark.time, mark.pressure)
             }
-            previousX = nextX
-            previousY = nextY
-            previousRadius = nextRadius
+            trace = final
+        }
+        if (moved) trace?.finish()
+        // Only the home sheet needs to compare the same gesture at different strengths.
+        trace = null
+        if (!keepSamples) samples = null
+    }
+
+    private inner class Trace(
+        private var lastTime: Long,
+        pressure: Float,
+        private val total: Float = 0f,
+        private val form: StrokeForm = StrokeForm.CURVE
+    ) {
+        var lastX = x
+        var lastY = y
+        private var middleX = x
+        private var middleY = y
+        private var middleRadius = width * (tip?.entry ?: 0.5f) *
+            if (pressure.isFinite() && pressure > 0f) 0.58f + 0.6f * pressure.coerceAtMost(1f) else 1f
+        private var lastRadius = middleRadius
+        private var speed = 0f
+        private var travelled = 0f
+        private var middleDistance = 0f
+
+        fun append(x: Float, y: Float, time: Long, pressure: Float) {
+            val dx = x - lastX
+            val dy = y - lastY
+            val distance = hypot(dx, dy)
+            if (distance == 0f) return
+            val mx = (x + lastX) / 2f
+            val my = (y + lastY) / 2f
+            if (tip == null && chisel == null) {
+                path.quadTo(lastX, lastY, mx, my)
+            } else {
+                val sampleSpeed = distance / density / (time - lastTime).coerceAtLeast(1)
+                speed += (sampleSpeed.coerceAtMost(3f) - speed) * 0.45f
+                val radius = width * (tip?.radius(speed, pressure, dx / distance, dy / distance) ?: 0.5f)
+                val smoothing = if (tip == WritingTip.BENT || tip == WritingTip.SMART) 0.7f else 0.42f
+                val smoothed = lastRadius + (radius - lastRadius) * smoothing
+                val midpoint = (lastRadius + smoothed) / 2f
+                val endDistance = travelled + distance / 2f
+                appendOutline(mx, my, midpoint, endDistance)
+                middleRadius = midpoint
+                lastRadius = smoothed
+                middleDistance = endDistance
+            }
+            travelled += distance
+            middleX = mx
+            middleY = my
+            lastX = x
+            lastY = y
+            lastTime = time
+        }
+
+        fun finish() {
+            if (tip == null && chisel == null) {
+                path.lineTo(lastX, lastY)
+                return
+            }
+            val endRadius = if (tip != null && tip.taper == 0f) {
+                lastRadius * tip.finishScale(form, beauty, 1f, 0f)
+            } else lastRadius
+            appendOutline(lastX, lastY, endRadius, travelled)
+        }
+
+        private fun scale(at: Float): Float {
+            if (total <= 0f || tip == null) return 1f
+            // Cap the tapered section for short strokes so dots and hooks stay visible.
+            val tail = minOf(width, total * 0.42f / tip.taper)
+            return tip.finishScale(form, beauty, at / total, (total - at) / tail)
+        }
+
+        private fun appendOutline(endX: Float, endY: Float, endRadius: Float, endDistance: Float) {
+            val distance = endDistance - middleDistance
+            val steps = ceil(distance / max(1f, density * 1.6f)).toInt().coerceIn(1, 64)
+            var previousX = middleX
+            var previousY = middleY
+            var previousRadius = middleRadius * scale(middleDistance)
+            if (middleDistance == 0f && chisel == null) {
+                penOutline.addCircle(middleX, middleY, previousRadius, Path.Direction.CW)
+            }
+            for (step in 1..steps) {
+                val t = step.toFloat() / steps
+                val u = 1f - t
+                val nextX = u * u * middleX + 2f * u * t * lastX + t * t * endX
+                val nextY = u * u * middleY + 2f * u * t * lastY + t * t * endY
+                val nextRadius = (u * middleRadius + t * endRadius) * scale(middleDistance + distance * t)
+                val dx = nextX - previousX
+                val dy = nextY - previousY
+                val length = hypot(dx, dy)
+                if (length > 0f) {
+                    if (chisel != null) {
+                        chisel.sweep(penOutline, previousX, previousY, nextX, nextY)
+                    } else {
+                        val nx = -dy / length
+                        val ny = dx / length
+                        penOutline.moveTo(previousX + nx * previousRadius, previousY + ny * previousRadius)
+                        penOutline.lineTo(previousX - nx * previousRadius, previousY - ny * previousRadius)
+                        penOutline.lineTo(nextX - nx * nextRadius, nextY - ny * nextRadius)
+                        penOutline.lineTo(nextX + nx * nextRadius, nextY + ny * nextRadius)
+                        penOutline.close()
+                        penOutline.addCircle(nextX, nextY, nextRadius, Path.Direction.CW)
+                    }
+                }
+                previousX = nextX
+                previousY = nextY
+                previousRadius = nextRadius
+            }
         }
     }
 
@@ -176,6 +235,8 @@ internal class InkRenderer {
     private val bounds = RectF()
     private val patchBounds = Rect()
     private val source = Rect()
+    private var pencilColor = 0
+    private var pencilGrain: BitmapShader? = null
     private var patch: Bitmap? = null
     private var patchCanvas: Canvas? = null
 
@@ -189,6 +250,7 @@ internal class InkRenderer {
         ink.xfermode = null
         ink.maskFilter = null
         ink.pathEffect = null
+        ink.shader = null
 
         if (stroke.erases) {
             ink.xfermode = clear
@@ -198,10 +260,15 @@ internal class InkRenderer {
         }
 
         when (stroke.brush) {
-            Brush.PRESSURE -> {
+            Brush.SMART, Brush.PRESSURE, Brush.GEL, Brush.INK, Brush.CURSIVE,
+            Brush.BENT, Brush.FINELINER, Brush.PENCIL -> {
                 ink.style = Paint.Style.FILL
-                if (stroke.moved || stroke.penNib == PenNib.CHISEL) canvas.drawPath(stroke.penOutline, ink)
-                else canvas.drawCircle(stroke.x, stroke.y, stroke.width * 0.57f, ink)
+                if (stroke.brush == Brush.PENCIL) ink.shader = graphite(stroke.color)
+                if (!stroke.penOutline.isEmpty) canvas.drawPath(stroke.penOutline, ink)
+                else {
+                    val radius = if (stroke.brush == Brush.PRESSURE) 0.57f else 0.46f
+                    canvas.drawCircle(stroke.x, stroke.y, stroke.width * radius, ink)
+                }
             }
             Brush.ROUND -> line(canvas, stroke)
             Brush.MARKER -> {
@@ -227,6 +294,21 @@ internal class InkRenderer {
             }
             Brush.STARDUST -> drawStardust(canvas, stroke)
         }
+    }
+
+    // Fixed paper grain prevents the pencil from flickering while writing or replaying undo.
+    private fun graphite(color: Int): BitmapShader {
+        if (pencilGrain == null || pencilColor != color) {
+            val noise = java.util.Random(73)
+            val pixels = IntArray(64 * 64) {
+                val alpha = 50 + noise.nextInt(185)
+                (color and 0x00FFFFFF) or (alpha shl 24)
+            }
+            val tile = Bitmap.createBitmap(pixels, 64, 64, Bitmap.Config.ARGB_8888)
+            pencilGrain = BitmapShader(tile, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
+            pencilColor = color
+        }
+        return checkNotNull(pencilGrain)
     }
 
     private fun line(canvas: Canvas, stroke: InkStroke) {

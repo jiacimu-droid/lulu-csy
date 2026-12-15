@@ -43,8 +43,8 @@ jobs:
           "$manager" --sdk_root="$sdk" "platform-tools" "platforms;android-35" "build-tools;35.0.1"
           printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk" "$sdk" >> "$GITHUB_ENV"
 
-      - name: Build and lint
-        run: ./gradlew :app:assembleDebug :app:lintDebug
+      - name: Build, test and lint
+        run: ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 
       - name: Verify debug APK
         run: |
@@ -78,15 +78,15 @@ jobs:
           gh release create "$RELEASE_TAG" global-annotation-board-debug.apk \
             --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
             --title "全局悬浮标注画板 $version（预发行）" --notes-file - <<'NOTES'
-          Kotlin 原生悬浮标注应用，支持 Android 8.0 及以上。可在其他应用上方使用画笔、荧光笔和橡皮擦，切换至穿透模式后继续操作底层页面。
+          支持 Android 8.0 及以上。打开新版水墨首页即可试写，无需授权。桌面图标已换成悬浮球上的小铅笔。
 
-          修复悬浮窗已授权后首页开关无法响应点击的问题。悬浮球可以先开启，通知授权仅用于通知栏快捷控制。
+          - **工具栏自由拖动**　按住任一按钮或空隙直接拖，松手记住位置。轻点九点手柄切换横排和竖排。
+          - **智能美字笔**　抬笔时在本地识别笔画走向和转折，减抖、修饰粗细并收锋。首页可用同一个字对比轻柔、自然和明显三档。保留手写字形，不转成文字。
+          - **13 种笔刷**　新增中性笔、秀丽笔、毛笔、行书笔、美工笔和石墨铅笔。点画笔看笔迹预览，每支笔独立记住粗细。
 
-          暖纸首页和晨雾白工具栏，默认炭墨黑。钢笔可在压感圆尖与刀锋斜尖之间切换，斜尖随书写方向改变线宽。
+          在 Assets 下载 `global-annotation-board-debug.apk`。安装后允许「显示在其他应用上层」，打开悬浮画板开关，轻点小铅笔即可标注。通知授权可选。
 
-          请在 Assets 中下载 `global-annotation-board-debug.apk`。安装后授权「显示在其他应用上层」，再开启悬浮球。
+          调试签名可能与旧版不同。遇到签名冲突时请先保存需要的标注截图，再卸载旧版并安装新版，重新开启悬浮窗权限。若浏览器无法直接安装，请先保存到「下载」，再用系统文件管理器打开。
 
-          小米平板上如果 QQ 浏览器打开 APK 时提示安装器无法读取文件，请先保存到「下载」，再用系统文件管理器打开。也可以换用 Chrome 或系统浏览器下载。
-
-          此版本为调试签名 APK，已通过自动构建、Lint 和签名验证。覆盖安装旧调试版时，如果系统提示签名冲突，请先卸载旧版。跨应用触摸效果尚未做真机验证。
+          已通过自动构建、单元测试、Lint 检查和 APK 签名验证。不同机型的悬浮窗行为可能有差异。
           NOTES

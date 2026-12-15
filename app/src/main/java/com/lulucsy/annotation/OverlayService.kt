@@ -46,6 +46,7 @@ class OverlayService : Service() {
     private var leftSide = false
     private var verticalPosition = 0.42f
     private var docked = false
+    private var toolbarVertical = false
     private var toolbarXFraction: Float? = null
     private var toolbarYFraction: Float? = null
     private val toolbarPositionPrefs get() = getSharedPreferences("toolbar_position", MODE_PRIVATE)
@@ -140,17 +141,25 @@ class OverlayService : Service() {
         val usable = android.graphics.Point()
         windows.defaultDisplay.getRealSize(real)
         windows.defaultDisplay.getSize(usable)
-        val rootInsets = if (::ball.isInitialized) ball.rootWindowInsets else null
+        // A small overlay in the middle of the display reports zero stable
+        // insets on older Android versions, even with a visible status bar.
+        val rootInsets = if (::board.isInitialized && board.isAttachedToWindow) board.rootWindowInsets
+            else if (::ball.isInitialized) ball.rootWindowInsets else null
+        val visible = Rect()
+        if (::ball.isInitialized && ball.isAttachedToWindow) ball.getWindowVisibleDisplayFrame(visible)
         val cutoutInsets = if (Build.VERSION.SDK_INT >= 28) {
             rootInsets?.displayCutout?.let {
                 Rect(it.safeInsetLeft, it.safeInsetTop, it.safeInsetRight, it.safeInsetBottom)
             }
         } else null
-        val top = max(rootInsets?.stableInsetTop ?: overlayContext.dp(24), cutoutInsets?.top ?: 0)
-        val left = max(rootInsets?.stableInsetLeft ?: 0, cutoutInsets?.left ?: 0)
-        val right = max(rootInsets?.stableInsetRight ?: (real.x - usable.x), cutoutInsets?.right ?: 0)
-        val bottom = max(rootInsets?.stableInsetBottom ?: 0, cutoutInsets?.bottom ?: 0)
-        return Rect(left, top, real.x - right, minOf(usable.y, real.y - bottom))
+        val top = maxOf(rootInsets?.stableInsetTop ?: 0, cutoutInsets?.top ?: 0,
+            if (visible.isEmpty) overlayContext.dp(24) else visible.top)
+        val left = maxOf(rootInsets?.stableInsetLeft ?: 0, cutoutInsets?.left ?: 0, visible.left)
+        val right = maxOf(rootInsets?.stableInsetRight ?: 0, cutoutInsets?.right ?: 0,
+            if (visible.isEmpty) real.x - usable.x else real.x - visible.right)
+        val bottom = maxOf(rootInsets?.stableInsetBottom ?: 0, cutoutInsets?.bottom ?: 0,
+            if (visible.isEmpty) real.y - usable.y else real.y - visible.bottom)
+        return Rect(left, top, minOf(real.x - right, left + usable.x), minOf(real.y - bottom, usable.y))
     }
 
     // Drag coordinates use the physical left edge in every locale.
@@ -172,12 +181,15 @@ class OverlayService : Service() {
             toolbarXFraction = toolbarPositionPrefs.getFloat("x", 0.5f).coerceIn(0f, 1f)
             toolbarYFraction = toolbarPositionPrefs.getFloat("y", 0f).coerceIn(0f, 1f)
         }
-        installToolbarDrag(toolbar.dragHandle)
-        toolbar.addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
-            if (toolbar.isAttachedToWindow && (r - l != oldR - oldL || b - t != oldB - oldT)) {
-                toolbar.post { if (toolbar.isAttachedToWindow) positionToolbar(safeArea()) }
-            }
+        toolbarVertical = toolbarPositionPrefs.getBoolean("vertical", false)
+        toolbar.onGeometryChanged = { positionToolbar(positionedArea) }
+        toolbar.onRotate = {
+            toolbar.closePanel()
+            toolbarVertical = !toolbarVertical
+            toolbarPositionPrefs.edit().putBoolean("vertical", toolbarVertical).apply()
+            positionToolbar(positionedArea)
         }
+        installToolbarDrag()
         ballParams = window(ballSize, ballSize, Gravity.TOP or Gravity.LEFT).apply {
             title = "标注悬浮球"
             flags = flags or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
@@ -225,9 +237,10 @@ class OverlayService : Service() {
             remove(ball)
             updateCanvasMode()
             windows.addView(board, canvasParams)
-            positionToolbar(safeArea())
-            windows.addView(toolbar, toolbarParams)
+            positionWindows()
             windows.addView(ball, ballParams)
+            // Keep the controls usable even if the strip is dragged across the floating ball.
+            windows.addView(toolbar, toolbarParams)
             scheduleIdle()
             expanded = true
             updateNotification()
@@ -257,103 +270,56 @@ class OverlayService : Service() {
         if (ball.isAttachedToWindow) windows.updateViewLayout(ball, ballParams)
     }
 
-    private fun toolbarCollapsedWidth(area: Rect): Int =
-        (toolbar.capsuleSize((area.width() - overlayContext.dp(16)).coerceAtLeast(1)) +
-            overlayContext.dp(16)).coerceAtMost(area.width().coerceAtLeast(1))
-
-    private fun toolbarCollapsedHeight() = overlayContext.dp(44) + 2 * overlayContext.dp(8)
-
     private fun positionToolbar(area: Rect) {
-        val gap = overlayContext.dp(8)
-        val width = (area.width() - 2 * gap).coerceAtLeast(1)
-        toolbar.fit(width, (area.height() - 2 * gap).coerceAtLeast(1))
-        val collapsedWidth = toolbarCollapsedWidth(area)
-        val collapsedHeight = toolbarCollapsedHeight()
-        val xRange = max(0, area.width() - collapsedWidth)
-        val yRange = max(0, area.height() - collapsedHeight)
-        val defaultX = area.left + xRange / 2
+        val size = toolbar.fit(area, toolbarVertical)
+        val xRange = max(0, area.width() - size.width)
+        val yRange = max(0, area.height() - size.height)
+        val x = area.left + (xRange * (toolbarXFraction ?: 0.5f)).roundToInt()
         val ballX = edgeBallX(area)
         val ballY = targetBallY(area)
-        val overlaps = ballX < defaultX + collapsedWidth && ballX + ballSize > defaultX &&
-            ballY < area.top + collapsedHeight && ballY + ballSize > area.top
-        val defaultY = if (overlaps) ballY + ballSize + gap else area.top
-        val desiredX = toolbarXFraction?.let { area.left + (xRange * it).roundToInt() } ?: defaultX
-        val desiredY = toolbarYFraction?.let { area.top + (yRange * it).roundToInt() } ?: defaultY
-        // When a brush/palette panel opens, keep the entire expanded window on
-        // screen. Closing it returns the capsule to its saved drag position.
-        val actualWidth = max(collapsedWidth, toolbar.width)
-        val actualHeight = max(collapsedHeight, toolbar.height)
-        val nextX = desiredX.coerceIn(area.left, max(area.left, area.right - actualWidth))
-        val nextY = desiredY.coerceIn(area.top, max(area.top, area.bottom - actualHeight))
-        if (toolbarParams.x != nextX || toolbarParams.y != nextY) {
-            toolbarParams.x = nextX
-            toolbarParams.y = nextY
+        val overlaps = ballX < x + size.width && ballX + ballSize > x &&
+            ballY < area.top + size.height && ballY + ballSize > area.top
+        val y = toolbarYFraction?.let { area.top + (yRange * it).roundToInt() }
+            ?: if (overlaps) minOf(area.top + yRange, ballY + ballSize + overlayContext.dp(8)) else area.top
+        val bounds = toolbar.windowBounds(area, Rect(x, y, x + size.width, y + size.height))
+        if (toolbarParams.x != bounds.left || toolbarParams.y != bounds.top ||
+            toolbarParams.width != bounds.width() || toolbarParams.height != bounds.height()) {
+            toolbarParams.x = bounds.left
+            toolbarParams.y = bounds.top
+            toolbarParams.width = bounds.width()
+            toolbarParams.height = bounds.height()
             if (toolbar.isAttachedToWindow) windows.updateViewLayout(toolbar, toolbarParams)
         }
     }
 
-    @SuppressLint("ClickableViewAccessibility")
-    private fun installToolbarDrag(handle: View) {
-        val slop = ViewConfiguration.get(overlayContext).scaledTouchSlop
-        var startX = 0f
-        var startY = 0f
+    private fun installToolbarDrag() {
         var originX = 0
         var originY = 0
-        var pointer = MotionEvent.INVALID_POINTER_ID
-        var dragging = false
-        handle.setOnTouchListener { target, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    pointer = event.getPointerId(0)
-                    startX = event.rawX
-                    startY = event.rawY
-                    originX = toolbarParams.x
-                    originY = toolbarParams.y
-                    dragging = false
-                    target.isPressed = true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    if (event.findPointerIndex(pointer) == 0) {
-                        val dx = event.rawX - startX
-                        val dy = event.rawY - startY
-                        if (!dragging && dx * dx + dy * dy > slop * slop) {
-                            dragging = true
-                            toolbar.closePanel()
-                            target.isPressed = false
-                        }
-                        if (dragging) {
-                            val area = safeArea()
-                            val xRange = max(0, area.width() - toolbarCollapsedWidth(area))
-                            val yRange = max(0, area.height() - toolbarCollapsedHeight())
-                            val x = (originX + dx.roundToInt() - area.left).coerceIn(0, xRange)
-                            val y = (originY + dy.roundToInt() - area.top).coerceIn(0, yRange)
-                            // Preserve a previous horizontal anchor when a narrow
-                            // portrait screen temporarily has no horizontal room.
-                            if (xRange > 0) toolbarXFraction = x.toFloat() / xRange
-                            else if (toolbarXFraction == null) toolbarXFraction = 0.5f
-                            if (yRange > 0) toolbarYFraction = y.toFloat() / yRange
-                            else if (toolbarYFraction == null) toolbarYFraction = 0f
-                            positionToolbar(area)
-                        }
-                    }
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_CANCEL -> {
-                    val cancelled = event.actionMasked == MotionEvent.ACTION_CANCEL
-                    if (pointer != MotionEvent.INVALID_POINTER_ID &&
-                        (cancelled || event.getPointerId(event.actionIndex) == pointer)) {
-                        pointer = MotionEvent.INVALID_POINTER_ID
-                        target.isPressed = false
-                        if (dragging) {
-                            toolbarPositionPrefs.edit()
-                                .putFloat("x", toolbarXFraction ?: 0.5f)
-                                .putFloat("y", toolbarYFraction ?: 0f).apply()
-                            positionToolbar(safeArea())
-                        }
-                        dragging = false
-                    }
-                }
+        toolbar.capsule.onStartDrag = {
+            // Read the visible strip's origin before its panel disappears.
+            originX = toolbarParams.x + toolbar.stripX()
+            originY = toolbarParams.y + toolbar.stripY()
+            toolbar.closePanel()
+        }
+        toolbar.capsule.onDrag = { dx, dy ->
+            val area = positionedArea
+            val xRange = max(0, area.width() - toolbarParams.width)
+            val yRange = max(0, area.height() - toolbarParams.height)
+            val x = (originX + dx).coerceIn(area.left, area.left + xRange)
+            val y = (originY + dy).coerceIn(area.top, area.top + yRange)
+            // Don't lose the other orientation's anchor if this screen just fits the strip.
+            if (xRange > 0) toolbarXFraction = (x - area.left).toFloat() / xRange
+            if (yRange > 0) toolbarYFraction = (y - area.top).toFloat() / yRange
+            if (toolbarParams.x != x || toolbarParams.y != y) {
+                toolbarParams.x = x
+                toolbarParams.y = y
+                if (toolbar.isAttachedToWindow) windows.updateViewLayout(toolbar, toolbarParams)
             }
-            true
+        }
+        toolbar.capsule.onEndDrag = {
+            toolbarPositionPrefs.edit()
+                .putFloat("x", toolbarXFraction ?: 0.5f)
+                .putFloat("y", toolbarYFraction ?: 0f).apply()
         }
     }
 
@@ -492,7 +458,7 @@ class OverlayService : Service() {
         val toggle = PendingIntent.getService(this, 1, Intent(this, OverlayService::class.java).setAction(TOGGLE), immutable)
         val stop = PendingIntent.getService(this, 2, Intent(this, OverlayService::class.java).setAction(STOP), immutable)
         return Notification.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_annotation)
+            .setSmallIcon(R.drawable.ic_brush)
             .setContentTitle("全局悬浮标注")
             .setContentText(if (expanded) "画板已打开" else "悬浮球待机中")
             .setContentIntent(activity)

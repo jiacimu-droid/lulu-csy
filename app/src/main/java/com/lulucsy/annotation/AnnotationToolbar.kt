@@ -6,15 +6,15 @@ import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
+import android.util.Size
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
-import kotlin.math.sin
 
 @SuppressLint("ViewConstructor")
 internal class AnnotationToolbar(
@@ -22,12 +22,16 @@ internal class AnnotationToolbar(
     private val board: DrawingOverlayView,
     private val onMode: () -> Unit,
     private val onCollapse: () -> Unit
-) : LinearLayout(context) {
+) : FrameLayout(context) {
     private enum class Panel { BRUSH, COLOR, ERASER }
 
     private var panelType: Panel? = null
-    private var widthLimit = Int.MAX_VALUE / 2
-    private var heightLimit = Int.MAX_VALUE
+    var onGeometryChanged: () -> Unit = {}
+    var onRotate: () -> Unit = {}
+    private val gap = context.dp(8)
+    private var vertical = false
+    private var stripLength = 0
+    private val stripThickness = context.dp(44)
     private val panelViewport = ScrollView(context).apply {
         isFillViewport = true
         isVerticalScrollBarEnabled = false
@@ -40,12 +44,7 @@ internal class AnnotationToolbar(
             outlineSpotShadowColor = 0x45292119
         }
     }
-    private val controls = HorizontalScrollView(context).apply {
-        isHorizontalScrollBarEnabled = false
-        overScrollMode = OVER_SCROLL_NEVER
-    }
-    // The handle is outside the scrolling controls, so it is always reachable.
-    val dragHandle: View = object : View(context) {
+    private val dragHandle = object : View(context) {
         private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = STONE }
         override fun onDraw(canvas: Canvas) {
             for (x in -1..1) for (y in -1..1) {
@@ -54,12 +53,11 @@ internal class AnnotationToolbar(
             }
         }
     }.apply {
-        contentDescription = "拖动移动工具栏"
+        overlayClick { onRotate() }
         background = context.ripple(Color.TRANSPARENT, 19, HAIRLINE)
     }
-    private val capsule = LinearLayout(context).apply {
-        orientation = HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
+    val capsule = ToolbarStrip(context).apply {
+        gravity = Gravity.CENTER
         layoutDirection = LAYOUT_DIRECTION_LTR
         background = context.rounded(CAPSULE_BACKGROUND, 22, 0x171C1B19)
         elevation = context.dp(8).toFloat()
@@ -69,18 +67,16 @@ internal class AnnotationToolbar(
         }
         clipToOutline = true
     }
-    private val row = LinearLayout(context).apply {
-        layoutDirection = LAYOUT_DIRECTION_LTR
-        gravity = Gravity.CENTER_VERTICAL
-        setPadding(context.dp(8), 0, context.dp(8), 0)
-    }
+    private val separator = View(context).apply { setBackgroundColor(0x1A1C1B19) }
     private val modeIcon = context.icon(R.drawable.ic_draw_mode)
-    private val modeLabel = context.label("标注", 13, WARM_WHITE, true)
+    private val modeLabel = context.label("标注", 13, WARM_WHITE, true).apply {
+        maxLines = 1
+        gravity = Gravity.CENTER
+    }
     private val mode = LinearLayout(context).apply {
         gravity = Gravity.CENTER
-        setPadding(context.dp(10), 0, context.dp(10), 0)
-        addView(modeIcon, LayoutParams(context.dp(14), context.dp(14)))
-        addView(modeLabel, LayoutParams(-2, -2).apply { marginStart = context.dp(4) })
+        addView(modeIcon, LinearLayout.LayoutParams(context.dp(14), context.dp(14)))
+        addView(modeLabel, LinearLayout.LayoutParams(-2, -2).apply { marginStart = context.dp(4) })
         overlayClick(onMode)
     }
 
@@ -90,14 +86,6 @@ internal class AnnotationToolbar(
             closePanel()
             refresh()
         } else togglePanel(Panel.BRUSH)
-    }.apply {
-        setOnLongClickListener {
-            bounce()
-            board.erasing = false
-            togglePanel(Panel.BRUSH)
-            refresh()
-            true
-        }
     }
     private val colorDot = ColorSwatch(context).apply {
         overlayClick { togglePanel(Panel.COLOR) }
@@ -109,91 +97,159 @@ internal class AnnotationToolbar(
             closePanel()
             refresh()
         }
-    }.apply {
-        setOnLongClickListener {
-            bounce()
-            board.erasing = true
-            togglePanel(Panel.ERASER)
-            refresh()
-            true
-        }
     }
     private val undo = iconButton(R.drawable.ic_undo, "撤回") { board.undo() }
     private val clear = iconButton(R.drawable.ic_clear, "清屏") { board.clear() }
 
+    private val close = iconButton(R.drawable.ic_close, "收起，长按清空并收起", 16, LIGHT_STONE) {
+        collapse()
+    }
+    private val tools = listOf(pen, colorDot, erase, undo, clear)
+
     init {
-        orientation = VERTICAL
-        gravity = Gravity.CENTER_HORIZONTAL
+        layoutDirection = LAYOUT_DIRECTION_LTR
         clipChildren = false
         clipToPadding = false
-        val shadow = context.dp(8)
-        setPadding(shadow, shadow, shadow, shadow)
-
-        listOf(pen, colorDot, erase, undo, clear).forEach { button ->
-            row.addView(button, LayoutParams(context.dp(38), context.dp(38)))
+        capsule.addView(dragHandle)
+        tools.forEach { capsule.addView(it) }
+        capsule.addView(separator)
+        capsule.addView(mode)
+        capsule.addView(close)
+        capsule.onHold(pen) {
+            pen.bounce()
+            board.erasing = false
+            togglePanel(Panel.BRUSH)
+            refresh()
         }
-        row.addView(View(context).apply { setBackgroundColor(0x1A1C1B19) },
-            LayoutParams(context.dp(1), context.dp(16)).apply {
-                marginStart = context.dp(6)
-                marginEnd = context.dp(6)
-            }
-        )
-        row.addView(mode, LayoutParams(-2, context.dp(30)))
-        val close = iconButton(R.drawable.ic_close, "收起，长按清空并收起", 16, LIGHT_STONE) {
-            postDelayed({ if (isAttachedToWindow) onCollapse() }, 120)
-        }.apply {
-            setOnLongClickListener {
-                bounce()
-                board.clear()
-                postDelayed({ if (isAttachedToWindow) onCollapse() }, 120)
-                true
-            }
+        capsule.onHold(erase) {
+            erase.bounce()
+            board.erasing = true
+            togglePanel(Panel.ERASER)
+            refresh()
         }
-        row.addView(close, LayoutParams(context.dp(34), context.dp(38)))
-        controls.addView(row, FrameLayout.LayoutParams(-2, -1))
-        capsule.addView(dragHandle, LayoutParams(context.dp(32), context.dp(44)))
-        capsule.addView(controls, LayoutParams(0, context.dp(44), 1f))
-        addView(capsule, LayoutParams(-2, context.dp(44)))
-        addView(panelViewport, LayoutParams(context.dp(264), -2).apply { topMargin = context.dp(8) })
+        capsule.onHold(close) {
+            close.bounce()
+            board.clear()
+            collapse()
+        }
+        addView(capsule)
+        addView(panelViewport)
         refresh()
     }
 
-    fun fit(availableWidth: Int, availableHeight: Int) {
-        if (widthLimit != availableWidth) {
-            widthLimit = availableWidth
-            requestLayout()
-        }
-        val capsuleWidth = capsuleSize(availableWidth)
-        if (capsule.layoutParams.width != capsuleWidth) {
-            capsule.layoutParams = capsule.layoutParams.apply { width = capsuleWidth }
-        }
-        heightLimit = (availableHeight - context.dp(52)).coerceAtLeast(1)
-        sizePanel()
+    private fun collapse() {
+        postDelayed({ if (isAttachedToWindow) onCollapse() }, 120)
     }
 
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val width = minOf(MeasureSpec.getSize(widthMeasureSpec), widthLimit + paddingLeft + paddingRight)
-        super.onMeasure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.AT_MOST), heightMeasureSpec)
+    /** Size the strip independently of any open panel and keep every button in reach. */
+    fun fit(area: Rect, preferVertical: Boolean): Size {
+        val width = area.width() - 2 * gap
+        val height = area.height() - 2 * gap
+        val upright = when {
+            width < context.dp(280) && height > width -> true
+            height < context.dp(280) && width > height -> false
+            else -> preferVertical
+        }
+        // Reserve a little horizontal travel on phones, without shrinking the
+        // buttons further on very narrow displays. Upright frees the full width.
+        val horizontal = minOf(width, (width - context.dp(20)).coerceIn(context.dp(296), context.dp(344)))
+        val length = maxOf(1, if (upright) minOf(context.dp(316), height) else horizontal)
+        if (stripLength != length || vertical != upright) {
+            stripLength = length
+            vertical = upright
+            capsule.orientation = if (vertical) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+            val end = context.dp(4)
+            capsule.setPadding(0, 0, if (vertical) 0 else end, if (vertical) end else 0)
+            dragHandle.contentDescription = if (vertical) "拖动工具栏，轻点横排" else "拖动工具栏，轻点竖排"
+            val compact = vertical || length < context.dp(332)
+            modeIcon.visibility = if (compact) GONE else VISIBLE
+            modeLabel.textSize = if (compact) 12f else 13f
+            modeLabel.layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
+                marginStart = if (compact) 0 else context.dp(4)
+            }
+            fun cell(along: Int, across: Int, weight: Float = 0f) =
+                if (vertical) LinearLayout.LayoutParams(context.dp(across), context.dp(along), weight)
+                else LinearLayout.LayoutParams(context.dp(along), context.dp(across), weight)
+            dragHandle.layoutParams = cell(34, 44)
+            tools.forEach { it.layoutParams = cell(0, 38, 1f) }
+            separator.layoutParams = cell(1, 16).apply {
+                if (vertical) {
+                    topMargin = context.dp(6)
+                    bottomMargin = context.dp(6)
+                } else {
+                    marginStart = context.dp(6)
+                    marginEnd = context.dp(6)
+                }
+            }
+            mode.layoutParams = when {
+                vertical -> cell(36, 36)
+                compact -> cell(44, 30)
+                else -> cell(64, 30)
+            }
+            close.layoutParams = cell(0, 38, 1f)
+        }
+        val w = if (vertical) stripThickness else stripLength
+        val h = if (vertical) stripLength else stripThickness
+        return Size(w + 2 * gap, h + 2 * gap)
     }
 
-    private fun sizePanel() {
-        val body = panelViewport.getChildAt(0) ?: return
-        val width = minOf(context.dp(264), widthLimit)
-        body.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.UNSPECIFIED)
-        val height = minOf(body.measuredHeight, heightLimit)
-        val params = panelViewport.layoutParams as LayoutParams
-        if (params.width != width || params.height != height) {
-            panelViewport.layoutParams = params.apply {
-                this.width = width
-                this.height = height
+    // Anchor the strip, then unfold the panel into the roomier side. Only move
+    // the window temporarily if the two views cannot fit there together.
+    fun windowBounds(area: Rect, anchor: Rect): Rect {
+        val bar = Rect(anchor).apply { inset(gap, gap) }
+        val bounds = Rect(bar)
+        val panel = Rect()
+        val body = panelViewport.getChildAt(0)
+        if (body != null) {
+            val maxWidth = area.width() - 2 * gap - if (vertical) bar.width() + gap else 0
+            val maxHeight = if (vertical) area.height() - 2 * gap else
+                maxOf(area.bottom - bar.bottom, bar.top - area.top) - 2 * gap
+            val width = minOf(context.dp(264), maxWidth).coerceAtLeast(1)
+            body.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.UNSPECIFIED)
+            val height = minOf(body.measuredHeight, maxHeight).coerceAtLeast(1)
+            val x = when {
+                !vertical -> (bar.centerX() - width / 2).coerceIn(
+                    area.left + gap, maxOf(area.left + gap, area.right - gap - width)
+                )
+                bar.centerX() <= area.centerX() -> bar.right + gap
+                else -> bar.left - gap - width
+            }
+            val y = when {
+                vertical -> (bar.centerY() - height / 2).coerceIn(
+                    area.top + gap, maxOf(area.top + gap, area.bottom - gap - height)
+                )
+                bar.centerY() <= area.centerY() -> bar.bottom + gap
+                else -> bar.top - gap - height
+            }
+            panel.set(x, y, x + width, y + height)
+            bounds.union(panel)
+        }
+        bounds.inset(-gap, -gap)
+        fun place(view: View, rect: Rect) {
+            val x = rect.left - bounds.left
+            val y = rect.top - bounds.top
+            val params = view.layoutParams as FrameLayout.LayoutParams
+            if (params.width != rect.width() || params.height != rect.height() ||
+                params.leftMargin != x || params.topMargin != y) {
+                view.layoutParams = params.apply {
+                    width = rect.width()
+                    height = rect.height()
+                    leftMargin = x
+                    topMargin = y
+                }
             }
         }
+        place(capsule, bar)
+        if (body != null) place(panelViewport, panel)
+        bounds.offsetTo(
+            bounds.left.coerceIn(area.left, maxOf(area.left, area.right - bounds.width())),
+            bounds.top.coerceIn(area.top, maxOf(area.top, area.bottom - bounds.height()))
+        )
+        return bounds
     }
 
-    fun capsuleSize(availableWidth: Int): Int {
-        row.measure(MeasureSpec.UNSPECIFIED, MeasureSpec.makeMeasureSpec(context.dp(44), MeasureSpec.EXACTLY))
-        return minOf(row.measuredWidth + context.dp(32), availableWidth)
-    }
+    fun stripX() = capsule.left - gap
+    fun stripY() = capsule.top - gap
 
     fun refresh() {
         val drawing = board.drawingEnabled
@@ -227,6 +283,7 @@ internal class AnnotationToolbar(
         panelViewport.animate().cancel()
         panelViewport.visibility = GONE
         panelViewport.removeAllViews()
+        onGeometryChanged()
         return true
     }
 
@@ -269,7 +326,7 @@ internal class AnnotationToolbar(
             Panel.ERASER -> widthPanel(true)
         }
         panelViewport.addView(panel, FrameLayout.LayoutParams(-1, -2))
-        sizePanel()
+        onGeometryChanged()
         panelViewport.visibility = VISIBLE
         panelViewport.scrollTo(0, 0)
         panelViewport.alpha = 0f
@@ -278,14 +335,14 @@ internal class AnnotationToolbar(
     }
 
     private fun panelColumn() = LinearLayout(context).apply {
-        orientation = VERTICAL
+        orientation = LinearLayout.VERTICAL
         setPadding(context.dp(10), context.dp(8), context.dp(10), context.dp(8))
     }
 
     private fun palette() = panelColumn().apply {
         COLORS.forEachIndexed { index, group ->
             val title = if (index == 0) "文具墨色" else "莫兰迪柔和色"
-            addView(context.label(title, 11, STONE, true), LayoutParams(-1, -2).apply {
+            addView(context.label(title, 11, STONE, true), LinearLayout.LayoutParams(-1, -2).apply {
                 marginStart = context.dp(8)
                 topMargin = context.dp(if (index == 0) 3 else 5)
             })
@@ -302,9 +359,9 @@ internal class AnnotationToolbar(
                         postDelayed({ if (panelType == Panel.COLOR) closePanel() }, 120)
                     }
                 }
-                colors.addView(color, LayoutParams(0, context.dp(39), 1f))
+                colors.addView(color, LinearLayout.LayoutParams(0, context.dp(39), 1f))
             }
-            addView(colors, LayoutParams(-1, -2))
+            addView(colors, LinearLayout.LayoutParams(-1, -2))
         }
     }
 
@@ -316,45 +373,7 @@ internal class AnnotationToolbar(
         val widths = if (eraser) intArrayOf(10, 22, 34, 48) else intArrayOf(2, 4, 8, 14)
         fun width() = if (eraser) board.eraserWidth else board.penWidth
         val preview = if (eraser) null else BrushPreview(context, board).also {
-            it.background = context.rounded(0xFFF3F0E9.toInt(), 12)
-            panel.addView(it, LayoutParams(-1, context.dp(40)))
-        }
-
-        val choices = mutableListOf<Pair<Brush, View>>()
-        val nibOptions = if (preview != null) nibOptions(preview) else null
-        if (!eraser) {
-            Brush.entries.chunked(3).forEach { group ->
-                val line = LinearLayout(context)
-                group.forEach { brush ->
-                    val choice = context.label(brush.shortTitle, 12, INK, true).apply {
-                        contentDescription = brush.title
-                        gravity = Gravity.CENTER
-                        maxLines = 1
-                        select(this, board.brush == brush)
-                        overlayClick {
-                            board.brush = brush
-                            board.erasing = false
-                            choices.forEach { (kind, view) -> select(view, kind == board.brush) }
-                            nibOptions?.visibility = if (brush == Brush.PRESSURE) VISIBLE else GONE
-                            sizePanel()
-                            preview?.updateStroke()
-                            refresh()
-                        }
-                    }
-                    choices.add(brush to choice)
-                    line.addView(choice, LayoutParams(0, context.dp(32), 1f).apply {
-                        marginStart = context.dp(2)
-                        marginEnd = context.dp(2)
-                    })
-                }
-                panel.addView(line, LayoutParams(-1, -2).apply { topMargin = context.dp(3) })
-            }
-            if (nibOptions != null) panel.addView(nibOptions, LayoutParams(-1, context.dp(30)).apply {
-                topMargin = context.dp(5)
-            })
-        } else {
-            val heading = context.label("橡皮擦粗细", 12, STONE, true)
-            panel.addView(heading)
+            panel.addView(it, LinearLayout.LayoutParams(-1, context.dp(52)))
         }
 
         val slider = SeekBar(context).apply {
@@ -366,6 +385,59 @@ internal class AnnotationToolbar(
             progressBackgroundTintList = ColorStateList.valueOf(0x291C1B19)
             setPadding(context.dp(9), 0, context.dp(9), 0)
         }
+        if (preview != null) {
+            val choices = mutableListOf<Pair<Brush, View>>()
+            val nibOptions = nibOptions(preview)
+            val beauty = BeautySelector(context, board, compact = true, preview::updateStroke).apply {
+                visibility = if (board.brush == Brush.SMART) VISIBLE else GONE
+            }
+            fun choose(brush: Brush) {
+                board.brush = brush
+                board.erasing = false
+                slider.progress = board.penWidth - min
+                choices.forEach { (kind, view) -> select(view, kind == brush) }
+                nibOptions.visibility = if (brush == Brush.PRESSURE) VISIBLE else GONE
+                beauty.visibility = if (brush == Brush.SMART) VISIBLE else GONE
+                onGeometryChanged()
+                preview.updateStroke()
+                refresh()
+            }
+            fun choice(brush: Brush) = context.label(brush.shortTitle, 12, INK, true).apply {
+                contentDescription = brush.title
+                gravity = Gravity.CENTER
+                maxLines = 1
+                select(this, board.brush == brush)
+                overlayClick { choose(brush) }
+                choices.add(brush to this)
+            }
+            val smart = choice(Brush.SMART).apply {
+                text = "智能美字笔   ·   抬笔自动修饰"
+                setTextColor(SAGE)
+            }
+            panel.addView(smart, LinearLayout.LayoutParams(-1, context.dp(36)).apply {
+                topMargin = context.dp(5)
+            })
+            panel.addView(beauty, LinearLayout.LayoutParams(-1, context.dp(36)).apply {
+                topMargin = context.dp(4)
+                bottomMargin = context.dp(3)
+            })
+            Brush.entries.filterNot { it == Brush.SMART }.chunked(3).forEach { group ->
+                val line = LinearLayout(context)
+                group.forEach { brush ->
+                    line.addView(choice(brush), LinearLayout.LayoutParams(0, context.dp(34), 1f).apply {
+                        marginStart = context.dp(2)
+                        marginEnd = context.dp(2)
+                    })
+                }
+                panel.addView(line, LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(3) })
+            }
+            panel.addView(nibOptions, LinearLayout.LayoutParams(-1, context.dp(32)).apply {
+                topMargin = context.dp(5)
+            })
+        } else {
+            panel.addView(context.label("橡皮擦粗细", 12, STONE, true))
+        }
+
         val value = context.label("${width()} dp", 11, STONE, true).apply {
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
         }
@@ -374,13 +446,16 @@ internal class AnnotationToolbar(
             WidthDot(context, 4 + index * 3).apply {
                 contentDescription = "${preset} dp"
                 select(this, width() == preset)
-                overlayClick { slider.progress = preset - min }
-                presets.addView(this, LayoutParams(0, context.dp(34), 1f))
+                overlayClick {
+                    slider.progress = preset - min
+                    if (!eraser) board.rememberWidth()
+                }
+                presets.addView(this, LinearLayout.LayoutParams(0, context.dp(34), 1f))
             }
         }
-        presets.addView(value, LayoutParams(context.dp(42), -1))
-        panel.addView(presets, LayoutParams(-1, -2).apply { topMargin = context.dp(3) })
-        panel.addView(slider, LayoutParams(-1, context.dp(30)))
+        presets.addView(value, LinearLayout.LayoutParams(context.dp(42), -1))
+        panel.addView(presets, LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(3) })
+        panel.addView(slider, LinearLayout.LayoutParams(-1, context.dp(30)))
         slider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
                 val current = progress + min
@@ -391,7 +466,9 @@ internal class AnnotationToolbar(
             }
 
             override fun onStartTrackingTouch(bar: SeekBar) = Unit
-            override fun onStopTrackingTouch(bar: SeekBar) = Unit
+            override fun onStopTrackingTouch(bar: SeekBar) {
+                if (!eraser) board.rememberWidth()
+            }
         })
         return panel
     }
@@ -415,7 +492,7 @@ internal class AnnotationToolbar(
                     refresh()
                 }
             }
-            addView(option, LayoutParams(0, -1, 1f).apply {
+            addView(option, LinearLayout.LayoutParams(0, -1, 1f).apply {
                 marginStart = context.dp(4)
                 marginEnd = context.dp(4)
             })
@@ -428,39 +505,6 @@ internal class AnnotationToolbar(
 
         override fun onDraw(canvas: Canvas) {
             canvas.drawCircle(width / 2f, height / 2f, radius, paint)
-        }
-    }
-
-    private class BrushPreview(context: Context, private val board: DrawingOverlayView) : View(context) {
-        private val renderer = InkRenderer()
-        private val density = resources.displayMetrics.density
-        private var sample: InkStroke? = null
-
-        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-            updateStroke()
-        }
-
-        fun updateStroke() {
-            val inset = context.dp(12)
-            val span = width - inset * 2
-            if (span <= 0) return
-            val center = height / 2f
-            val stroke = InkStroke(
-                board.brush, board.inkColor, board.penWidth * density * 0.82f,
-                false, inset.toFloat(), center, 0L, density, board.penNib
-            )
-            for (step in 1..42) {
-                val fraction = step / 42f
-                val y = center + sin(fraction * Math.PI * 5.0).toFloat() * context.dp(6)
-                stroke.append(inset + fraction * span, y, (step * (3f + fraction * 10f)).toLong())
-            }
-            stroke.finish()
-            sample = stroke
-            invalidate()
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            sample?.let { renderer.draw(canvas, it) }
         }
     }
 

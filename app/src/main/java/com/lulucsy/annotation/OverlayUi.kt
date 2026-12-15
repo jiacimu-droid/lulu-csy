@@ -2,6 +2,7 @@ package com.lulucsy.annotation
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.SharedPreferences
 import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
@@ -10,9 +11,11 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.view.Gravity
 import android.view.View
 import android.view.ViewOutlineProvider
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import kotlin.math.roundToInt
 
@@ -146,5 +149,59 @@ internal class FloatingBall(context: Context) : View(context) {
         canvas.drawCircle(x, y, radius, ring)
         glyph.draw(canvas)
         canvas.drawCircle(x - context.dp(10), y + context.dp(9), density * 2f, inkDot)
+    }
+}
+
+/** Shared by the home practice sheet and the live pen palette. */
+@SuppressLint("ViewConstructor")
+internal class BeautySelector(
+    context: Context,
+    private val board: DrawingOverlayView,
+    compact: Boolean = false,
+    private val onChange: () -> Unit = {}
+) : LinearLayout(context) {
+    // The overlay can be used over the home page without pausing its activity.
+    private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == BEAUTY_KEY) {
+            refresh()
+            onChange()
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        context.writingTools.registerOnSharedPreferenceChangeListener(listener)
+        refresh()
+    }
+
+    override fun onDetachedFromWindow() {
+        context.writingTools.unregisterOnSharedPreferenceChangeListener(listener)
+        super.onDetachedFromWindow()
+    }
+
+    init {
+        val pad = context.dp(3)
+        setPadding(pad, pad, pad, pad)
+        background = context.rounded(0x101C1B19, 24)
+        Beauty.entries.forEach { level ->
+            val option = context.label(level.title, if (compact) 12 else 14, STONE, true).apply {
+                gravity = Gravity.CENTER
+                contentDescription = "美化强度，${level.title}"
+                overlayClick { board.beauty = level }
+            }
+            addView(option, LayoutParams(0, -1, 1f))
+        }
+        refresh()
+    }
+
+    private fun refresh() {
+        val current = board.beauty
+        Beauty.entries.forEachIndexed { i, level ->
+            val option = getChildAt(i) as TextView
+            val active = level == current
+            option.isSelected = active
+            option.setTextColor(if (active) WARM_WHITE else 0xFF5E5B54.toInt())
+            option.background = context.ripple(if (active) INK else Color.TRANSPARENT, 24, HAIRLINE)
+        }
     }
 }

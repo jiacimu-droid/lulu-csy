@@ -9,6 +9,9 @@ import android.graphics.Paint
 import android.view.MotionEvent
 import android.view.View
 
+internal const val BEAUTY_KEY = "beauty"
+internal val Context.writingTools get() = getSharedPreferences("writing_tools", Context.MODE_PRIVATE)
+
 internal sealed interface DrawAction {
     data class Painting(val stroke: InkStroke) : DrawAction
 
@@ -16,12 +19,42 @@ internal sealed interface DrawAction {
     data object Clear : DrawAction
 }
 
-internal class DrawingOverlayView(context: Context) : View(context) {
-    var brush = Brush.PRESSURE
-    var penNib = PenNib.PRESSURE
+@SuppressLint("ViewConstructor")
+internal class DrawingOverlayView(context: Context, private val practice: Boolean = false) : View(context) {
+    private val preferences = context.writingTools
+    private inline fun <reified T : Enum<T>> savedChoice(key: String, fallback: T): T {
+        val saved = preferences.getString(key, null)
+        return enumValues<T>().find { it.name == saved } ?: fallback
+    }
+    var brush = if (practice) Brush.SMART else
+        savedChoice("brush", Brush.SMART)
+        set(value) {
+            field = value
+            if (!practice) preferences.edit().putString("brush", value.name).apply()
+        }
+    var penNib = savedChoice("nib", PenNib.PRESSURE)
+        set(value) {
+            field = value
+            preferences.edit().putString("nib", value.name).apply()
+        }
+    var beauty: Beauty
+        get() = savedChoice(BEAUTY_KEY, Beauty.NATURAL)
+        set(value) {
+            preferences.edit().putString(BEAUTY_KEY, value.name).apply()
+        }
     var erasing = false
     var inkColor = DEFAULT_INK
-    var penWidth = 4
+    private val widths = Brush.entries.associateWith {
+        preferences.getInt("width_${it.name}", it.defaultWidth).coerceIn(1, 16)
+    }.toMutableMap()
+    var penWidth: Int
+        get() = widths.getValue(brush)
+        set(value) { widths[brush] = value.coerceIn(1, 16) }
+
+    fun rememberWidth() {
+        preferences.edit().putInt("width_${brush.name}", penWidth).apply()
+    }
+
     var eraserWidth = 22
     var onHistoryChanged: () -> Unit = {}
     var onStartGesture: () -> Boolean = { false }
@@ -64,7 +97,7 @@ internal class DrawingOverlayView(context: Context) : View(context) {
         bitmap?.let { canvas.drawBitmap(it, 0f, 0f, null) }
         if (stroke != null && (!dismissingPanel || stroke.moved)) renderer.draw(canvas, stroke)
         layer?.let(canvas::restoreToCount)
-        if (drawingEnabled) {
+        if (drawingEnabled && !practice) {
             val inset = borderPaint.strokeWidth / 2f
             canvas.drawRect(inset, inset, width - inset, height - inset, borderPaint)
         }
@@ -88,10 +121,17 @@ internal class DrawingOverlayView(context: Context) : View(context) {
     fun clear() {
         cancelStroke()
         if (!canClear) return
-        history.add(DrawAction.Clear)
+        if (practice) history.clear() else history.add(DrawAction.Clear)
         bitmap?.eraseColor(Color.TRANSPARENT)
         invalidate()
         onHistoryChanged()
+    }
+
+    fun refreshPractice() {
+        if (!practice) return
+        val level = beauty
+        history.forEach { (it as? DrawAction.Painting)?.stroke?.refreshPractice(level) }
+        rebuild()
     }
 
     private fun rebuild() {
@@ -108,12 +148,17 @@ internal class DrawingOverlayView(context: Context) : View(context) {
     private fun finish() {
         val stroke = pending
         if (stroke != null && (!dismissingPanel || stroke.moved)) {
-            stroke.finish()
+            stroke.finish(keepSamples = practice)
             history.add(DrawAction.Painting(stroke))
             bitmapCanvas?.let { renderer.draw(it, stroke) }
             onHistoryChanged()
         }
         cancelStroke()
+    }
+
+    private fun MotionEvent.stylusPressure(index: Int, sample: Int = -1): Float {
+        if (getToolType(index) != MotionEvent.TOOL_TYPE_STYLUS) return Float.NaN
+        return if (sample < 0) getPressure(index) else getHistoricalPressure(index, sample)
     }
 
     // Drawing requires the screen coordinates of the gesture.
@@ -122,12 +167,13 @@ internal class DrawingOverlayView(context: Context) : View(context) {
         if (!drawingEnabled) return false
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                if (practice) parent?.requestDisallowInterceptTouchEvent(true)
                 dismissingPanel = onStartGesture()
                 pointer = event.getPointerId(0)
                 val width = if (erasing) eraserWidth else penWidth
                 pending = InkStroke(
                     brush, inkColor, width * density, erasing, event.x, event.y,
-                    event.eventTime, density, penNib
+                    event.eventTime, density, penNib, beauty, event.stylusPressure(0)
                 )
             }
             MotionEvent.ACTION_MOVE -> {
@@ -137,16 +183,16 @@ internal class DrawingOverlayView(context: Context) : View(context) {
                     for (sample in 0 until event.historySize) {
                         stroke.append(
                             event.getHistoricalX(index, sample), event.getHistoricalY(index, sample),
-                            event.getHistoricalEventTime(sample)
+                            event.getHistoricalEventTime(sample), event.stylusPressure(index, sample)
                         )
                     }
-                    stroke.append(event.getX(index), event.getY(index), event.eventTime)
+                    stroke.append(event.getX(index), event.getY(index), event.eventTime, event.stylusPressure(index))
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
                 val index = event.actionIndex
                 if (event.getPointerId(index) == pointer) {
-                    pending?.append(event.getX(index), event.getY(index), event.eventTime)
+                    pending?.append(event.getX(index), event.getY(index), event.eventTime, event.stylusPressure(index))
                     finish()
                 }
             }

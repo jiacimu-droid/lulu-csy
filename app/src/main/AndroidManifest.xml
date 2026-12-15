@@ -9,7 +9,8 @@
         android:allowBackup="false"
         android:fullBackupContent="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
-        android:icon="@drawable/ic_annotation"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
         android:label="全局悬浮标注"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
